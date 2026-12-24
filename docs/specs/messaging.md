@@ -1,0 +1,24 @@
+# Encrypted messaging
+
+## Goal
+
+Run a single-domain messaging service and use it from a Rust terminal client on multiple devices, including during a change of device. The initial implementation is experimental. The combination of cryptographic protocols requires independent review before production use.
+
+## Scope
+
+- The administrator provisions usernames using the server CLI. A one-time activation code enrolls the first device. Clients generate account and device secrets locally. Subsequent authentication uses device signatures. The service holds no account password.
+- Use [one room model](../adrs/0001-room-encryption.md) for private and group messages. The application interprets the room type. Sender Keys protect message bodies for both kinds of room. Pairwise device Double Ratchet sessions carry key distribution and rotation controls.
+- Each encrypted message has a type. The first supported content is plain text. Rich text, browser registration, web and desktop clients are future work.
+- Support [multiple devices per account](../adrs/0002-device-trust.md), device replacement and encrypted history migration. An active device can authorize another device. A separate offline recovery credential is available if no active device remains accessible. Use long-lived end-to-end encrypted backups on the service as the sole history transfer mechanism.
+- Pin the account fingerprint on first use. Offer out-of-band verification and block a changed root key.
+- Use hybrid post-quantum public key cryptography and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
+- Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.
+- Provide Docker and systemd server deployment options and one Rust client executable with CLI and TUI modes.
+
+## Acceptance criteria
+
+- Two users can activate devices, create a private room and exchange encrypted text. The administrator cannot read message contents from the service.
+- Three users can exchange group text through the same room encryption and delivery path.
+- Other authorized devices of the sender and recipients receive messages. A replacement device can import history without reusing an existing device's active ratchet state.
+- A non-loopback cleartext endpoint is rejected. Invalid messages fail without advancing trusted cryptographic state.
+- Both deployment modes include reproducible instructions and documented checks.

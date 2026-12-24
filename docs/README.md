@@ -10,6 +10,11 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 | [`releases.md`](releases.md) | Follow the Git, version approval, and push rules. |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Record notable changes under [Unreleased](../CHANGELOG.md#unreleased). |
 
+## Encrypted messaging
+
+- [First client and server](specs/messaging.md) covers user-visible behavior and acceptance criteria.
+- [Implementation plan](plans/messaging.md) records decisions in progress, checkpoints and verification.
+
 ## Working on a change
 
 1. **Before starting**, read the relevant documents and check the implementation. Reuse existing documents where possible. A small correction may need only an edit to the affected file.
