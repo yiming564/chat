@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [简体中文](zh-CN/client.md)
 
-`chat` is a single Linux executable. The TUI and CLI share the same encrypted state. Use non-sensitive test data with this experimental protocol.
+[Download `chat` for Windows, macOS or Linux](install.md). The TUI and CLI share the same encrypted state. Use non-sensitive test data with this experimental protocol.
 
 ## Register and sign in
 
@@ -22,7 +22,7 @@ The CLI equivalent is `chat register` or `chat login maya --device-name Laptop`.
 
 ## Accounts and language
 
-Use one storage root per local user. The default is `$XDG_DATA_HOME/chat` or `$HOME/.local/share/chat`, configurable with `--dir` or `CHAT_DIR`. Each service origin and exact username has a separate directory under `accounts/` with its own lock. Open different accounts in parallel in separate terminals. Exit or lock the TUI before running a CLI command against that same profile. **Never copy an active profile to add a device.** Use login to create fresh device keys.
+Use one storage root per local user. Set `--dir` or `CHAT_DIR` to override the storage root. Windows defaults to `%LOCALAPPDATA%\chat`. On macOS and Linux the client respects `$XDG_DATA_HOME/chat` when set. Otherwise macOS uses `~/Library/Application Support/chat` and Linux uses `~/.local/share/chat`. Each service origin and exact username has a separate directory under `accounts/` with its own lock. Open different accounts in parallel in separate terminals. Exit or lock the TUI before running a CLI command against that same profile. **Never copy an active profile to add a device.** Use login to create fresh device keys.
 
 ```sh
 chat accounts
@@ -47,12 +47,13 @@ Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The clien
 | `/` followed by ↑ / ↓ and Tab | Filter, choose and complete commands. Clicking a suggestion completes it too. |
 | Tab / Shift+Tab or ↓ / ↑ | Change rooms and preserve drafts while the suggestion menu is closed |
 | Sidebar or mouse wheel | Click to open a room. Scroll over the sidebar to switch rooms. Scroll elsewhere to read history or a panel. |
+| Drag the ↔ divider or press Alt+← / Alt+→ | Resize the sidebar for this session. Alt+0 restores automatic sizing. Below 72 columns, the sidebar hides until there is enough room again. |
 | PgUp / PgDn | Page through history or a panel |
 | Left / Right, Home / End or click | Position the cursor in the draft |
 | Ctrl+U | Clear the draft |
 | F1 or `/help` | Show commands |
 | F2, `/accounts` or the account name | Lock this account, discard unsent drafts and return to the selector |
-| F3, `/info [N]` or click a message | Show the date, seconds, UTC offset and delivery position. Use ← / → for adjacent messages on the page. |
+| F3, `/info [N]` or click a message | Open the [reader](#message-reader) with the exact local time, UTC offset and delivery position. Use ← / → for adjacent messages on the page. |
 | F4 or `/images` | Switch to the next available image mode |
 | Esc | Dismiss suggestions or a panel, then clear a draft |
 | Ctrl+C or `/quit` | Quit and discard unsent drafts |
@@ -77,7 +78,7 @@ Only the owner can invite, remove, rename, transfer or dissolve. The owner must 
 
 ## Files and pictures
 
-Drag a local file into the terminal. Check the room and file names, then click **Confirm** or press **Y**. Press **Esc** to cancel. Terminals typically paste a path or `file://` URI. If the terminal pastes ordinary keystrokes, press **Enter** to open confirmation. The path must exist on the machine running `chat`, including over SSH. You can also use **+ File**, `/file PATH`, `/image PATH` or `/binary PATH`. Quote paths containing spaces.
+Drag a local file into the terminal. Check the room and file names, then click **Confirm** or press **Y**. Press **Esc** to cancel. Terminals typically paste a path or `file://` URI. If the terminal pastes ordinary keystrokes, press **Enter** to open confirmation. The path must exist on the machine running `chat`, including over SSH. You can also use **+ File**, `/file PATH`, `/image PATH` or `/binary PATH`. Quote paths containing spaces. A path pasted into an SSH session does not transfer the file. Run the native client where the file lives, or copy it to the remote host first. The client warns when it recognizes an unavailable path.
 
 The default file limit is 1 GiB. The client encrypts the file to a local temporary copy and uploads 2 MiB chunks. Leave space for that copy. A failed connection can resume from the last acknowledged chunk with `/sync`. Originals are downloaded only on request. Click an attachment and choose **Save as**, or run `/save N PATH`. Existing files are never overwritten. Use the delivery position shown after `#` or in the first column of `chat history`.
 
@@ -93,6 +94,19 @@ chat download "$room" "$position" ./saved-picture
 
 `/file` checks the bytes and decodes PNG, JPEG, GIF, WebP and BMP. Preview limits are 64 MiB of input, 32 million pixels, 16,384 pixels on either axis and a bounded decoder allocation. Unrecognized or oversized images become ordinary files. `/image` rejects them. `/binary` and `send-file --as-file` skip preview creation. The encrypted preview is at most 320×192 pixels. Opening an original is a separate trust decision.
 
+### Message reader
+
+Click a message, thumbnail or filename. **F3** opens the newest message on the page. Use **↑/↓**, **PgUp/PgDn**, **Home/End** or the wheel to read. Use **←/→** to switch between messages, **S** to start a save command and **Esc** to return to the room. Your draft stays in the editor when you close the reader.
+
+Opening an attachment requests the original from the relay, which can observe the request. The reader authenticates all chunks and the signed digest in memory before decoding. It skips downloads above 64 MiB and still offers **Save as**. Saving independently verifies the full stream. Opening a file can expose untrusted content to local decoders. No attachment launches an external viewer or fetches embedded links.
+
+- **Images** use the original pixels and file orientation. Resizing the terminal fits the whole image to the available area while preserving its aspect ratio. The reader shows the first frame of animated images. Press **F4** to change renderers.
+- **Source files and Markdown** support syntax highlighting, formatted headings, lists, quotations, links and tables. Press **R** to switch between formatted and source views.
+- **Text files** support UTF-8 and UTF-16 with a byte-order mark. The reader limits text files to the first 256 KiB and 4,096 lines. It flags partial previews. Text messages remain fully scrollable.
+- **Binary files** show a short hex dump of up to 512 bytes and the file size. PDFs and archives are not unpacked.
+
+### Terminal graphics
+
 With `CHAT_IMAGES=auto` the TUI negotiates capabilities in this order.
 
 1. [Kitty graphics with Unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders) (Kitty 0.28 or later)
@@ -102,6 +116,8 @@ With `CHAT_IMAGES=auto` the TUI negotiates capabilities in this order.
 5. Text with the filename, size and save action
 
 An unavailable encoder falls through to the next choice. A terminal may silently discard graphics, particularly over SSH or tmux. Press **F4** to cycle detected modes, text only and back to the first choice. You can start with `CHAT_IMAGES=kitty`, `iterm2`, `sixel` or `blocks` to select a specific renderer, or `off` to skip probing and previews. The client leaves tmux passthrough settings unchanged.
+
+A basic Kitty response is insufficient for virtual placements. [VS Code documents the limitation](https://code.visualstudio.com/updates/v1_110/). If its image extension is active, `chat` prefers iTerm2 and skips Kitty even if explicitly selected in a recognized VS Code session. Across SSH, terminal identifiers may be absent. The client uses protocol replies when available. Try `CHAT_IMAGES=iterm2 chat` in VS Code, or `CHAT_IMAGES=sixel chat` in [Windows Terminal with Sixel](https://devblogs.microsoft.com/commandline/windows-terminal-preview-1-22-release/). Seeing only Sixel and Unicode blocks there is expected.
 
 ## Verify a contact
 

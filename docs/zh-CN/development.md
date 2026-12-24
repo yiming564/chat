@@ -19,6 +19,7 @@
 
 ```sh
 python3 tests/docs.py
+python3 tests/packages.py
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
@@ -65,3 +66,19 @@ UPDATE_TERMINAL_PREVIEW=1 cargo test --locked -p chat terminal_preview
 [GitHub 工作流](../../.github/workflows/ci.yml)处理目标为 `main` 的拉取请求和推送至 `main` 的提交。工作流构建一份 Linux amd64 服务端镜像，用它执行终端、代理和 Compose 测试。只有向原仓库的 `main` 推送后，已测试的镜像才能传给发布任务。该任务使用具有包写入权限的[仓库 GitHub 令牌访问 GHCR](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)。请勿在仓库保存个人令牌。
 
 发布标签为 `ghcr.io/yiming564/chatd:sha-<完整提交号>` 和 `ghcr.io/yiming564/chatd:latest`。工作流会重新拉取这两个标签，核对镜像 ID，并执行 `chatd --version`。[软件包可见性](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#pushing-container-images)与代码仓库可见性分开设置。
+
+## 原生程序包和 GitHub Releases
+
+[构建矩阵](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)在 Ubuntu 24.04 x64 和 ARM64、macOS 15 Intel 和 Apple 芯片、Windows Server 2025 x64 MSVC 上测试并构建工作区。每台构建机从压缩包中读取两个发行程序，检查可执行文件头、架构、版本、客户端双语帮助以及空账号目录。Windows 使用 ZIP，Linux 与 macOS 使用保留可执行权限的 gzip 压缩 tar 包。
+
+在使用原生 Rust 工具链的 Linux x64 主机上，可在仓库根目录运行以下命令测试打包。
+
+```sh
+cargo build --locked --release --workspace --bins --examples
+python3 scripts/package.py build target/packages --platform linux-x86_64
+python3 scripts/release.py
+```
+
+[打包程序](../../scripts/package.py)要求主机与目标平台匹配。其他可用名称为 `linux-aarch64`、`macos-x86_64`、`macos-aarch64` 和 `windows-x86_64`。最后一条命令仅预览两份更新日志中对应版本的发布说明，不会发布。
+
+发布获批版本时，镜像任务等待 Linux 联调及全部原生构建通过。[Release 任务](../../scripts/release.py)仅在推送到原仓库 `main` 时可写入仓库内容。它检查标签、生成 `SHA256SUMS` 并上传至[草稿版本](https://cli.github.com/manual/gh_release_create)，回读文件并与测试产物逐一核对，通过后再公开。程序包内容与校验方式见[安装 chat](install.md)。

@@ -2,7 +2,9 @@
 
 [文档地图](README.md) · [English](../deploy.md)
 
-使用一台 Linux 主机、一个公开服务地址和一个 `chatd` 进程。WebSocket 订阅保存在进程内。PostgreSQL 18+ 保存账号、加密历史和投递顺序，Valkey 9 保存短期状态。客户端用同一域名访问 HTTPS 和 WSS。协议仍在实验阶段，未经独立审计，请勿用于敏感数据。
+[原生程序包](install.md)提供 Windows、macOS 和 Linux 的 `chatd`。以下 Compose 和 systemd 示例使用 Linux。中继将 WebSocket 订阅保存在进程内，应只运行一个进程。
+
+使用一台 Linux 主机、一个公开服务地址和一个 `chatd` 进程。PostgreSQL 18+ 保存账号、加密历史和投递顺序，Valkey 9 保存短期状态。客户端用同一域名访问 HTTPS 和 WSS。协议仍在实验阶段，未经独立审计，请勿用于敏感数据。
 
 ## Docker Compose
 

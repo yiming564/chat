@@ -2,6 +2,7 @@
 
 [English](../README.md) · [项目首页](../../README.zh-CN.md)
 
+- [安装 chat](install.md) 介绍客户端、服务端的原生程序包选择与校验。
 - [客户端指南](client.md)介绍注册、多账号、附件、身份核验和恢复。
 - [部署指南](deploy.md)涵盖 Docker Compose、systemd、NGINX 和备份。
 - [开发指南](development.md)介绍构建、验证和 GitHub Actions。

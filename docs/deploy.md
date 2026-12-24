@@ -2,7 +2,9 @@
 
 [Documentation](README.md) · [简体中文](zh-CN/deploy.md)
 
-Use one Linux host, one public origin and a single `chatd` process. The relay keeps WebSocket subscribers in process. PostgreSQL 18+ stores accounts, encrypted history and ordering. Valkey 9 holds short-lived state. Clients use the same origin for HTTPS and WSS. The protocol is experimental and unaudited. Keep sensitive data off this service.
+The [native archives](install.md) include `chatd` for Windows, macOS and Linux. The following Compose and systemd instructions use Linux. The relay requires a single process for its in-memory WebSocket subscribers.
+
+Use one Linux host, one public origin and a single `chatd` process. PostgreSQL 18+ stores accounts, encrypted history and ordering. Valkey 9 holds short-lived state. Clients use the same origin for HTTPS and WSS. The protocol is experimental and unaudited. Keep sensitive data off this service.
 
 ## Docker Compose
 

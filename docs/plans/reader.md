@@ -18,6 +18,7 @@ Let a user inspect an encrypted attachment without leaving the terminal, and dow
 
 ## Checkpoints
 
+- Linux x64 release-mode packaging passed native smoke checks for both executables. Offline release tests rejected missing archives, the wrong CPU, changed checksums, tag mismatches and altered downloads. The workflow passed actionlint 1.7.12. Windows, macOS and Linux ARM64 are checked by the native jobs at publication.
 - The [reader](../adrs/0009-original-reader.md) passed Linux PTY checks for click-to-open, resizing a 960×600 original, keyboard and mouse scrolling, syntax highlighting, Markdown source toggling and rapid navigation. The attachment suite rejected altered chunks without displaying their contents.
 - Tested both edges of the room divider, keyboard controls and window clamping. The Linux PTY suite passed after dragging and resetting the sidebar. Regenerated the README SVG from the same renderer.
 - Passed client unit checks for paths and capability negotiation, plus `python3 tests/integration.py --terminal-only` on Linux. The PTY exercises real encoders with simulated terminal responses. Native runners will check each package separately.

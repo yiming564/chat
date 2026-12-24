@@ -5,6 +5,7 @@
 **A self-hosted, end-to-end encrypted messenger for the terminal.**
 
 [![Build and publish](https://github.com/yiming564/chat/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yiming564/chat/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/yiming564/chat?label=download&color=199c85)](https://github.com/yiming564/chat/releases/latest)
 [![AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-675cbb)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-efb191?style=flat)](Cargo.toml)
 [![PostgreSQL 18+](https://img.shields.io/badge/PostgreSQL-18%2B-46769e)](crates/chatd/schema.sql)
@@ -12,7 +13,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Try it locally](#try-it-locally) · [Client guide](docs/client.md) · [Deploy](docs/deploy.md) · [Protocol](docs/specs/protocol.md)
+[Download](docs/install.md) · [Try it locally](#try-it-locally) · [Client guide](docs/client.md) · [Deploy](docs/deploy.md) · [Protocol](docs/specs/protocol.md)
 
 </div>
 
@@ -21,11 +22,14 @@
 > [!WARNING]
 > **Experimental and unaudited.** Use test accounts and non-sensitive data. The hybrid messaging protocol needs independent review. Someone with your account password can recover your stored history. If you forget that password, the administrator cannot reset it.
 
+**[Download the latest release](https://github.com/yiming564/chat/releases/latest)** for Windows x64, macOS on Intel or Apple silicon, and Linux on x64 or ARM64. Choose `chat` for the terminal or `chatd` for the server. [Check the archive and connect](docs/install.md).
+
 ## What you can do
 
 - **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available.
 - **Talk in rooms.** Accept or block private requests before reading them. Invite up to 2,000 accounts including the group owner. Every message shows its local time.
 - **Share files and pictures.** Drop a file, check the destination and confirm. Uploads use encrypted 2 MiB chunks. The default file limit is 1 GiB. The client detects Kitty, iTerm2 and Sixel for inline previews.
+- **Read attachments in place.** Click an image to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source.
 - **Use multiple accounts and devices.** Open separate accounts in parallel. Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
 - **Work from scripts.** The same binary provides CLI commands for sending, saving files, managing devices and verifying fingerprints.
 
@@ -59,7 +63,7 @@ Run `./target/debug/chat` from the same checkout in each terminal. Choose **Regi
 | Type `/dm ren` and send a message | Select the request and click `/accept` |
 | Drop a picture and confirm | Click the message and choose **Save as** |
 
-Type `/` to see commands and **Tab** to complete one. Press **F1** for help, **F2** to lock, **F3** for the exact message time or **F4** to switch graphics modes. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
+Type `/` to see commands and **Tab** to complete one. Press **F1** for help, **F2** to lock, **F3** for the reader or **F4** to switch graphics modes. Drag the room divider to resize the sidebar. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
 
 ### 3. Stop the demo
 
@@ -87,7 +91,7 @@ The server sees registration addresses, membership, public names, routing inform
 | Understand the key schedule, message costs and trust decisions | [Protocol](docs/specs/protocol.md) · [Decision records](docs/adrs/README.md) |
 | Build, test and review the implementation | [Development](docs/development.md) · [Documentation map](docs/README.md) · [Changelog](CHANGELOG.md) |
 
-The current client is for Linux terminals. Browser registration, web and desktop clients, and rich text are outside this release. Interfaces and stored data can change before 1.0.
+Browser registration, web and desktop clients, and rich text messages are outside this release. Interfaces and stored data can change before 1.0.
 
 ## License
 

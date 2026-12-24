@@ -19,6 +19,7 @@ Run from the root of a clean checkout. The tests bind temporary loopback ports, 
 
 ```sh
 python3 tests/docs.py
+python3 tests/packages.py
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
@@ -65,3 +66,19 @@ The hosted Ubuntu runner also uses a temporary directory in `/opt` and a tempora
 The [GitHub workflow](../.github/workflows/ci.yml) builds and tests pull requests targeting `main` and commits pushed to `main`. It builds one Linux amd64 server image, then exercises that image with the terminal, proxy and Compose. Only a push to the original repository's `main` may pass the tested image to the publishing job. That job uses the repository's [GitHub token for GHCR](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images) with package write permission. No personal token belongs in the repository.
 
 The registry receives `ghcr.io/yiming564/chatd:sha-<full commit>` and `ghcr.io/yiming564/chatd:latest`. The workflow pulls both back, checks the image IDs and runs `chatd --version`. [Package visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#pushing-container-images) is independent of repository visibility.
+
+## Native archives and GitHub Releases
+
+The [runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) tests and builds the workspace on Ubuntu 24.04 x64 and ARM64, macOS 15 on Intel and Apple silicon, and Windows Server 2025 x64 with MSVC. Each runner checks both release binaries inside their archives, including the executable header, architecture, version, localized client help and a clean account directory. Windows uses ZIP. Linux and macOS use gzip-compressed tar archives with executable permissions.
+
+To exercise packaging on a Linux x64 host with the native Rust toolchain, run the following commands from the project root.
+
+```sh
+cargo build --locked --release --workspace --bins --examples
+python3 scripts/package.py build target/packages --platform linux-x86_64
+python3 scripts/release.py
+```
+
+The [packager](../scripts/package.py) expects the matching native host. Other target names are `linux-aarch64`, `macos-x86_64`, `macos-aarch64` and `windows-x86_64`. The last command previews the notes for the version recorded in both changelogs. It does not publish anything.
+
+On approved releases, the image job waits for the Linux integration checks and all native builds. The [release job](../scripts/release.py) can write repository contents only on a push to the original `main`. It checks the tag, generates `SHA256SUMS`, uploads to a [draft release](https://cli.github.com/manual/gh_release_create) and compares every downloaded byte with the tested artifacts before publication. See [Install chat](install.md) for archive contents and verification.

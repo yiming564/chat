@@ -5,6 +5,7 @@
 **自托管的端到端加密终端即时通信工具。**
 
 [![构建与发布](https://github.com/yiming564/chat/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yiming564/chat/actions/workflows/ci.yml)
+[![最新版本](https://img.shields.io/github/v/release/yiming564/chat?label=download&color=199c85)](https://github.com/yiming564/chat/releases/latest)
 [![AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-675cbb)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-efb191?style=flat)](Cargo.toml)
 [![PostgreSQL 18+](https://img.shields.io/badge/PostgreSQL-18%2B-46769e)](crates/chatd/schema.sql)
@@ -12,7 +13,7 @@
 
 [English](README.md) · **简体中文**
 
-[本地体验](#本地体验) · [客户端指南](docs/zh-CN/client.md) · [部署](docs/zh-CN/deploy.md) · [协议](docs/zh-CN/specs/protocol.md)
+[下载](docs/zh-CN/install.md) · [本地体验](#本地体验) · [客户端指南](docs/zh-CN/client.md) · [部署](docs/zh-CN/deploy.md) · [协议](docs/zh-CN/specs/protocol.md)
 
 </div>
 
@@ -21,11 +22,14 @@
 > [!WARNING]
 > **实验版本，尚未经独立安全审计。** 请使用测试账号和非敏感数据。自定义混合密码协议仍需独立审查。拿到账户密码的人可以恢复服务端保存的历史。忘记唯一的密码后，管理员也无法帮你重置。
 
+**[下载最新版本](https://github.com/yiming564/chat/releases/latest)**，支持 Windows x64、macOS Intel 或 Apple 芯片、Linux x64 或 ARM64。终端客户端选 `chat`，服务端选 `chatd`。[校验程序包并连接](docs/zh-CN/install.md)。
+
 ## 能做什么
 
 - **打开终端即可开始。** 运行 `chat` 注册、登录或选择账号。界面跟随终端语言环境，支持英文和简体中文。
 - **在房间里聊天。** 查看私聊内容前可选择接受或屏蔽。群组最多容纳 2,000 个账号，含群主。每条消息都显示本地时间。
 - **分享文件和图片。** 拖入文件，检查目标房间并确认。附件按 2 MiB 分块加密上传，默认上限 1 GiB。客户端自动检测 Kitty、iTerm2 和 Sixel，支持内嵌图片预览。
+- **在终端内阅读附件。** 点击图片，按窗口大小查看校验后的原图。源代码支持语法高亮，Markdown 可以在排版和源码之间切换。
 - **多账号、多设备。** 不同账号可以同时在线。新设备用区分大小写的用户名和密码登录即可恢复加密历史，其他设备无需在线。
 - **用脚本操作。** 同一个二进制提供收发消息、保存附件、管理设备和核验指纹的 CLI 命令。
 
@@ -59,7 +63,7 @@ python3 tests/smtp_fixture.py --demo 1025
 | 输入 `/dm ren`，发送一条消息 | 选中请求，点击 `/accept` |
 | 拖入图片并确认 | 点击消息，选择**另存为** |
 
-输入 `/` 查看命令，按 **Tab** 补全。按 **F1** 查看帮助，**F2** 锁定账号，**F3** 查看消息准确时间，**F4** 切换图片显示模式。可通过 `CHAT_LANG=zh-CN` 或 `CHAT_LANG=en` 覆盖终端语言。
+输入 `/` 查看命令，按 **Tab** 补全。按 **F1** 查看帮助，**F2** 锁定账号，**F3** 打开阅读器，**F4** 切换图片显示模式。拖动房间分隔线可调整侧栏宽度。可通过 `CHAT_LANG=zh-CN` 或 `CHAT_LANG=en` 覆盖终端语言。
 
 ### 3. 停止示例
 
@@ -87,7 +91,7 @@ python3 tests/smtp_fixture.py --demo 1025
 | 理解密钥流程、消息开销和信任决策 | [协议](docs/zh-CN/specs/protocol.md) · [架构决策](docs/zh-CN/adrs/README.md) |
 | 构建、测试和审阅实现 | [开发指南](docs/zh-CN/development.md) · [文档地图](docs/zh-CN/README.md) · [更新日志](CHANGELOG.zh-CN.md) |
 
-当前客户端面向 Linux 终端。浏览器注册、Web 和桌面客户端以及富文本留待后续版本。1.0 之前接口和存储格式可能变化。
+浏览器注册、Web 和桌面客户端以及富文本消息留待后续版本。1.0 之前接口和存储格式可能变化。
 
 ## 许可证
 

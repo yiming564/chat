@@ -21,6 +21,7 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 - Use the [hybrid messaging suite](../adrs/0003-hybrid-messaging.md) and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
 - Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.
 - Provide Docker and systemd [deployment options](../adrs/0008-terminal-interaction.md) for `chatd` and one Rust executable `chat` with CLI and TUI modes. The service listens on loopback only. An external reverse proxy terminates HTTPS.
+- Publish [native packages](../install.md) for both programs on Windows x64, macOS Intel and Apple silicon, and Linux x64 and ARM64. Include checksums and bilingual notes.
 - Open the TUI by default. Support registration, login, simultaneous accounts in separate processes, keyboard and mouse control, slash-command completion, file drops with confirmation, image previews, unread counts, group operations and identity verification. The CLI supports setup, revocation, recovery and scripted messaging. Both modes follow the terminal locale with English and Simplified Chinese.
 - Show the sender once per consecutive group of messages per day. Use a blank line between senders and a local time on each message. Show the full date, seconds and zone offset on demand.
 
@@ -50,4 +51,5 @@ Rotate the account archive keys and affected room sender material when revoking 
 - A non-loopback cleartext endpoint is rejected. Invalid messages fail without advancing trusted cryptographic state.
 - Exercise the 1 GiB boundary, interrupted transfer, failed authentication, delayed delivery and attachment recovery. Check decoded content independent of the filename.
 - Test both languages in a pseudo-terminal and verify Kitty, iTerm2, Sixel, Unicode and text-only rendering in priority order.
+- Verify mouse and keyboard sidebar resizing. Open [authenticated originals](../adrs/0009-original-reader.md) on demand, fit images after resizing, highlight code, render Markdown and allow users to inspect its source. A failed check must expose no original bytes.
 - Both deployment modes include reproducible instructions and documented checks.

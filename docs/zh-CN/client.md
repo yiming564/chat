@@ -2,7 +2,7 @@
 
 [文档地图](README.md) · [English](../client.md)
 
-`chat` 是单一的 Linux 可执行程序。TUI 和 CLI 使用同一份加密状态。当前协议仍是实验版本，请用非敏感数据测试。
+[下载 Windows、macOS 或 Linux 版 `chat`](install.md)。TUI 和 CLI 使用同一份加密状态。当前协议仍是实验版本，请用非敏感数据测试。
 
 ## 注册与登录
 
@@ -22,7 +22,7 @@ chat
 
 ## 账号与语言
 
-每个本机用户可以使用同一存储根目录。默认为 `$XDG_DATA_HOME/chat` 或 `$HOME/.local/share/chat`，可通过 `--dir` 或 `CHAT_DIR` 指定。每组服务地址和准确用户名在 `accounts/` 下有独立的目录和写入锁。不同账号可以在多个终端同时在线。要对同一账号使用 CLI，请先退出或锁定该账号的 TUI。**切勿复制正在使用的设备目录来添加设备。** 通过登录生成新的设备密钥。
+每个本机用户可以使用同一存储根目录。用 `--dir` 或 `CHAT_DIR` 可覆盖默认位置。Windows 默认使用 `%LOCALAPPDATA%\chat`。macOS 和 Linux 优先使用已设置的 `$XDG_DATA_HOME/chat`，否则 macOS 使用 `~/Library/Application Support/chat`，Linux 使用 `~/.local/share/chat`。每组服务地址和准确用户名在 `accounts/` 下有独立的目录和写入锁。不同账号可以在多个终端同时在线。要对同一账号使用 CLI，请先退出或锁定该账号的 TUI。**切勿复制正在使用的设备目录来添加设备。** 通过登录生成新的设备密钥。
 
 ```sh
 chat accounts
@@ -47,12 +47,13 @@ chat --account ren rooms
 | `/` 后按 ↑ / ↓ 和 Tab | 过滤、选择和补全命令。也可点击候选项补全。 |
 | Tab / Shift+Tab 或 ↓ / ↑ | 补全菜单关闭时切换房间，草稿分别保留 |
 | 侧栏或鼠标滚轮 | 点击打开房间。在侧栏滚动切换房间，在其他位置滚动查看历史或面板。 |
+| 拖动 ↔ 分隔线或按 Alt+← / Alt+→ | 调整本次会话的侧栏宽度。Alt+0 恢复自动宽度。窗口不足 72 列时暂时隐藏侧栏，变宽后恢复。 |
 | PgUp / PgDn | 翻阅历史或面板 |
 | 方向键左右、Home / End 或点击 | 在草稿中定位光标 |
 | Ctrl+U | 清空草稿 |
 | F1 或 `/help` | 查看命令 |
 | F2、`/accounts` 或点击账号名 | 锁定本账号、丢弃未发送的草稿并返回账号选择器 |
-| F3、`/info [N]` 或点击消息 | 显示日期、秒、UTC 偏移及投递序号。按 ← / → 浏览本页相邻消息。 |
+| F3、`/info [N]` 或点击消息 | 打开[消息阅读器](#消息阅读器)，显示本地准确时间、UTC 偏移及投递序号。按 ← / → 浏览本页相邻消息。 |
 | F4 或 `/images` | 切换到下一种可用的图片显示模式 |
 | Esc | 收起补全或关闭面板，再按清空草稿 |
 | Ctrl+C 或 `/quit` | 退出并丢弃未发送的草稿 |
@@ -79,6 +80,8 @@ chat --account ren rooms
 
 把本地文件拖进终端。核对房间和文件名后，点击**确认**或按 **Y** 发送。按 **Esc** 取消。终端通常会粘贴路径或 `file://` URI。若终端按普通键入方式输入路径，请按 **Enter** 打开确认窗口。路径必须存在于运行 `chat` 的机器上，包括通过 SSH 连接时。也可使用 **+ 文件**、`/file PATH`、`/image PATH` 或 `/binary PATH`。带空格的路径可用引号包裹。
 
+把路径粘贴到 SSH 会话不会传输文件。建议在文件所在电脑运行原生客户端，或先将文件复制到远程主机。客户端识别出不可访问的路径时会给出提示。
+
 单个文件默认上限为 1 GiB。客户端先生成本地加密临时副本，再按 2 MiB 分块上传。请预留相应磁盘空间。断线后可用 `/sync` 从已确认的分块继续上传。原件按需下载。单击附件选择**另存为**，或运行 `/save N PATH`。已有文件不会被覆盖。投递序号显示在 `#` 后，也可查看 `chat history` 的第一列。
 
 下面的命令中，`$room` 为房间 UUID，`$position` 为所选消息的投递序号。
@@ -93,6 +96,19 @@ chat download "$room" "$position" ./saved-picture
 
 `/file` 检查文件内容并尝试解码 PNG、JPEG、GIF、WebP 和 BMP。预览要求输入文件不超过 64 MiB、总像素不超过 3,200 万、任一边不超过 16,384 像素，且解码内存受限。超限或无法识别的图片按普通文件处理。`/image` 会拒绝此类文件。`/binary` 和 `send-file --as-file` 跳过预览生成。加密缩略图最多 320×192 像素。预览不能证明原件安全，请谨慎打开。
 
+### 消息阅读器
+
+单击消息、缩略图或文件名。**F3** 打开当前页最新消息。用 **↑/↓**、**PgUp/PgDn**、**Home/End** 或滚轮阅读，用 **←/→** 切换消息，按 **S** 填入保存命令，按 **Esc** 返回房间。关闭阅读器后原草稿仍在输入框内。
+
+打开附件会向中继请求原件，中继可以观察到这次访问。阅读器在内存中验证全部分片和已签名的摘要后才会解码。超过 64 MiB 的附件跳过预览下载，保留**另存为**。保存操作独立校验完整文件流。打开文件时本地解码器会接触不可信内容。客户端不会启动外部查看器，也不会访问文档中的链接。
+
+- **图片**使用原图像素和文件方向信息。窗口大小改变时保持宽高比，让完整图片适配可用空间。动图显示首帧。按 **F4** 切换渲染器。
+- **源代码和 Markdown** 支持语法高亮、标题、列表、引用、链接和表格。按 **R** 在排版与源码之间切换。
+- **文本文件**支持 UTF-8 和带字节顺序标记的 UTF-16。预览最多取前 256 KiB、4,096 行，发生截断时会显示提示。普通文本消息可以滚动阅读全文。
+- **二进制文件**显示文件大小和最多 512 字节的十六进制内容。不会解析 PDF 页面或解压缩文件。
+
+### 终端图形
+
 使用默认的 `CHAT_IMAGES=auto` 时，TUI 按以下顺序协商图片显示能力。
 
 1. [Kitty 图形协议及 Unicode 占位符](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders)（Kitty 0.28 起）
@@ -102,6 +118,8 @@ chat download "$room" "$position" ./saved-picture
 5. 文字信息，包含文件名、大小和保存操作
 
 编码器不可用时自动降级。部分终端会静默忽略图像，在 SSH 或 tmux 中尤其常见。按 **F4** 在已检测到的协议和纯文字之间轮换，最后回到首选项。启动时可将 `CHAT_IMAGES` 设为 `kitty`、`iterm2`、`sixel` 或 `blocks` 指定渲染器，也可设为 `off` 关闭探测和预览。客户端不会修改 tmux 的透传设置。
+
+仅有基础 Kitty 回复无法确认支持虚拟放置。[VS Code 说明中列出了这项限制](https://code.visualstudio.com/updates/v1_110/)。识别出 VS Code 且图像扩展启用时，`chat` 优先使用 iTerm2，手动选择 Kitty 也会跳过不兼容的协议。通过 SSH 可能无法获取终端标识，客户端会结合实际协议回复进行判断。在 VS Code 中可尝试 `CHAT_IMAGES=iterm2 chat`。在[支持 Sixel 的 Windows Terminal](https://devblogs.microsoft.com/commandline/windows-terminal-preview-1-22-release/) 中可用 `CHAT_IMAGES=sixel chat`，只看到 Sixel 和 Unicode 色块属于预期行为。
 
 ## 核验联系人
 

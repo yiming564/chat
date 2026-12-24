@@ -2,6 +2,7 @@
 
 [简体中文](zh-CN/README.md)
 
+- [Install chat](install.md) to choose and verify native packages for the client and server.
 - [Client guide](client.md) for registration, accounts, attachments, verification and recovery.
 - [Deployment guide](deploy.md) for Docker Compose, systemd, NGINX and backups.
 - [Development guide](development.md) for builds, verification and GitHub Actions.

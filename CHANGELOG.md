@@ -8,7 +8,11 @@
 
 - Native client and server packages for Windows x64, macOS on Intel and Apple silicon, and Linux on x64 and ARM64. GitHub Releases include SHA-256 checksums.
 - A draggable room sidebar with keyboard resizing and tighter spacing in account, attachment and transfer views.
-- A message reader with verified original images, highlighted code, formatted Markdown and plain text.
+- A message reader with verified original images, highlighted code, formatted Markdown, plain text and short binary previews. Press R for source and F4 for another image renderer.
+
+### Changed
+
+- Opening an attachment now requests the original up to 64 MiB. The relay can observe that request. Larger attachments still support explicit saving. Existing 0.2.0 profiles and database contents need no migration.
 
 ### Fixed
 
