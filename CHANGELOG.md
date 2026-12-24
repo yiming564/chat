@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+
+- The GNU Affero General Public License version 3 only, with license metadata for the workspace and container image.
+
 ## 0.1.0 - 2026-12-24
 
 ### Added

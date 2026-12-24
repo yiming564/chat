@@ -5,6 +5,7 @@
 **A self-hosted, end-to-end encrypted messenger for the terminal.**
 
 [![Build and publish](https://github.com/yiming564/chat/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yiming564/chat/actions/workflows/ci.yml)
+[![AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-675cbb)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-efb191?style=flat)](Cargo.toml)
 [![PostgreSQL 18+](https://img.shields.io/badge/PostgreSQL-18%2B-46769e)](crates/chatd/schema.sql)
 [![Valkey 9](https://img.shields.io/badge/Valkey-9-177e80)](compose.yaml)
@@ -81,3 +82,7 @@ The server can see membership, public names, routing information, timing and cip
 | Build, test and review the implementation | [Development](docs/development.md) · [Documentation map](docs/README.md) · [Changelog](CHANGELOG.md) |
 
 The current client is for Linux terminals. Browser registration, web and desktop clients, and rich text are outside this release. Interfaces and stored data can change before 1.0.
+
+## License
+
+[GNU Affero General Public License version 3 only](LICENSE) · `AGPL-3.0-only`

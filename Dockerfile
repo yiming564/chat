@@ -9,10 +9,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 LABEL org.opencontainers.image.source="https://github.com/yiming564/chat" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="chatd" \
       org.opencontainers.image.description="Single-domain relay for the experimental chat encrypted messenger"
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /usr/local/bin/chatd /usr/local/bin/chatd
+COPY LICENSE /usr/share/doc/chatd/LICENSE
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/chatd"]
 CMD ["serve"]

@@ -5,6 +5,7 @@
 **自托管的端到端加密终端即时通信工具。**
 
 [![构建与发布](https://github.com/yiming564/chat/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yiming564/chat/actions/workflows/ci.yml)
+[![AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-675cbb)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-efb191?style=flat)](Cargo.toml)
 [![PostgreSQL 18+](https://img.shields.io/badge/PostgreSQL-18%2B-46769e)](crates/chatd/schema.sql)
 [![Valkey 9](https://img.shields.io/badge/Valkey-9-177e80)](compose.yaml)
@@ -81,3 +82,7 @@ docker compose exec chatd chatd register ren
 | 构建、测试和审阅实现 | [开发指南](docs/zh-CN/development.md) · [文档地图](docs/zh-CN/README.md) · [更新日志](CHANGELOG.zh-CN.md) |
 
 当前客户端面向 Linux 终端。浏览器注册、Web 和桌面客户端以及富文本留待后续版本。1.0 之前接口和存储格式可能变化。
+
+## 许可证
+
+[GNU Affero 通用公共许可证第 3 版](LICENSE) · `AGPL-3.0-only`
