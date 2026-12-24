@@ -17,7 +17,7 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0007 — Encrypted attachments](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — Localized terminal and image negotiation](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
 | [0009 — Original attachments in a native terminal reader](0009-original-reader.md) | 0.3.0 | [0010](0010-message-actions.md) |
-| [0010 — Local selection and encrypted message references](0010-message-actions.md) | Unreleased | |
+| [0010 — Local selection and encrypted message references](0010-message-actions.md) | 0.4.0 | |
 
 ## Recording a decision
 

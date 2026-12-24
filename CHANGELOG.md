@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-24
+
 ### Added
 
 - Encrypted replies and sender-only recalls in private and group rooms. Recall hides delivered content in updated clients. Encrypted backups and downloaded copies remain.

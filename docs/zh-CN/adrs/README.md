@@ -17,7 +17,7 @@
 | [0007 — 加密附件](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — 终端本地化与图片协议协商](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
 | [0009 — 终端内的原件阅读器](0009-original-reader.md) | 0.3.0 | [0010](0010-message-actions.md) |
-| [0010 — 本地选区与加密消息引用](0010-message-actions.md) | 尚未发布 | |
+| [0010 — 本地选区与加密消息引用](0010-message-actions.md) | 0.4.0 | |
 
 ## 记录决策
 
