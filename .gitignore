@@ -1,0 +1,9 @@
+/target/
+/.env
+/deploy/.env
+*.log
+*.pem
+*.key
+*.vault
+*.vault.lock
+*.code

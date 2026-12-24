@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/client", "crates/chat", "crates/chatd"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+anyhow = "1"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+aws-lc-rs = "1.18.2"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+base64 = "0.22"
+chat-client = { path = "crates/client" }
+chat-protocol = { path = "crates/protocol" }
+clap = { version = "4.6", features = ["derive", "env"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+futures-util = "0.3"
+libcrux-kem = "=0.0.12"
+minicbor = { version = "2.3", features = ["std", "derive"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+redis = { version = "1.8", default-features = false, features = ["connection-manager", "tokio-comp"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
+rpassword = "7.5"
+rs_merkle = "1.5"
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-native-certs = "0.8"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "tls-rustls-aws-lc-rs-native-roots"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "net", "time"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+url = "2"
+uuid = { version = "1", features = ["v7"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+strip = "debuginfo"

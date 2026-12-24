@@ -1,0 +1,23 @@
+[package]
+name = "chatd"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chat-protocol.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+minicbor.workspace = true
+redis.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true

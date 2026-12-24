@@ -13,7 +13,10 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [x] Agree on account password slots, offline prekey fallback, storage and transport settings.
 - [x] Agree on room operations, delivery model, user interface and deployment stack.
 - [x] Review the consolidated plan, including case-sensitive usernames, public display names, dual signatures, short sessions and WebSocket update hints.
-- [ ] Implement and verify the shared protocol, server and client.
+- [x] Set up the Cargo workspace and verify the protocol primitives, account state, room policy and both ratchets.
+- [ ] Implement and verify the server and client, including API integration.
+- [ ] Provide English and Simplified Chinese documentation with cross-linked GitHub landing pages.
+- [ ] Configure GitHub Actions, push the completed work to the authorized repository and check GHCR publication of `ghcr.io/yiming564/chatd` with latest and commit tags.
 - [ ] Exercise the deployment paths, document limitations and verify release readiness.
 
 ## Implementation checkpoints
@@ -51,7 +54,9 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Reverse proxy feasibility | Temporary NGINX 1.31.11 on loopback passed `nginx -t`. OpenSSL 4.1.1 verified a local ML-DSA-65 certificate, negotiated TLS 1.3, AES-256-GCM and X25519MLKEM768 and received HTTP 204. Rust client verification is pending. |
 | Documentation links | Local link and anchor scan passed across 14 Markdown files. |
 | Signature cost review | Retain 64-byte Ed25519 and 3,309-byte ML-DSA-65 signatures for immediate sender authentication. Measure total wire sizes during implementation. |
+| `cargo test -p chat-protocol --locked --offline -- --nocapture` | 10 tests passed, including 3,999 distribution proofs and 100 live and restored messages. A 5-byte text uses a 3,528-byte signed packet before HTTP framing or initial distribution. |
+| `cargo clippy -p chat-protocol --all-targets --offline -- -D warnings` | Passed. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Implementation begins with the workspace, protocol and cryptographic tests.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next integrate the terminal client and real database services. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.
