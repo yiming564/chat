@@ -479,6 +479,7 @@ dependencies = [
  "base64 0.22.1",
  "chat-client",
  "chat-protocol",
+ "chat-terminal",
  "clap",
  "crossterm",
  "dejavu",
@@ -489,11 +490,9 @@ dependencies = [
  "rpassword",
  "rustix 1.1.7",
  "shell-words",
- "syntect",
  "time",
  "tokio",
  "ttf-parser",
- "tui-markdown",
  "two-face",
  "unicode-segmentation",
  "unicode-width",
@@ -533,6 +532,20 @@ dependencies = [
  "rs_merkle",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "chat-terminal"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "chat-protocol",
+ "ratatui",
+ "syntect",
+ "tui-markdown",
+ "two-face",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

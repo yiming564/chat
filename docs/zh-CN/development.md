@@ -8,6 +8,7 @@
 | --- | --- |
 | [chat-protocol](../../crates/protocol/src/lib.rs) | 确定性 CBOR、密码库适配、签名状态转换、棘轮、包含证明和消息加密 |
 | [chat-client](../../crates/client/src/lib.rs) | 传输策略、设备状态、持久化发件箱、信任、发送和同步 |
+| [chat-terminal](../../crates/terminal/src/lib.rs) | 语言环境、配色、安全文本、按列折行和可独立调用的文档渲染器 |
 | [chat](../../crates/chat/src/main.rs) | Clap 命令和异步 Ratatui 界面 |
 | [chatd](../../crates/chatd/src/main.rs) | 账号管理、HTTP 和 WS 端点、PostgreSQL 事务和 Valkey 会话 |
 

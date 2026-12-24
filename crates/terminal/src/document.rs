@@ -1,6 +1,5 @@
 //! Local-only, bounded document rendering for authenticated attachments.
-use super::colors;
-use crate::i18n::{tr, trf};
+use crate::{palette::Palette, tr, zh};
 use ratatui::{
     style::{Color, Style, Stylize},
     text::{Line, Span},
@@ -20,7 +19,8 @@ use two_face::theme::{EmbeddedLazyThemeSet, EmbeddedThemeName};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-const MAX_TEXT: usize = 256 * 1024;
+/// Decode this many input bytes at most. Read one extra byte to report clipping.
+pub const MAX_TEXT: usize = 256 * 1024;
 const MAX_LINES: usize = 4096;
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 static THEMES: LazyLock<EmbeddedLazyThemeSet> = LazyLock::new(two_face::theme::extra);
@@ -109,10 +109,11 @@ fn binary(bytes: &[u8]) -> Document {
     Document {
         source,
         kind: Kind::Binary,
-        label: trf!(
-            "{name} · hex dump ({length} bytes)",
-            "{name} · 十六进制（{length} 字节）"
-        ),
+        label: if zh() {
+            format!("{name} · 十六进制（{length} 字节）")
+        } else {
+            format!("{name} · hex dump ({length} bytes)")
+        },
         clipped: bytes.len() > length,
     }
 }
@@ -172,8 +173,9 @@ fn highlight(
     syntax: Option<&SyntaxReference>,
     numbered: bool,
     deadline: Instant,
+    palette: &Palette,
 ) -> Vec<Line<'static>> {
-    let theme = match colors().background {
+    let theme = match palette.background {
         Color::Rgb(r, g, b) if 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 128_000 => {
             EmbeddedThemeName::InspiredGithub
         }
@@ -185,9 +187,9 @@ fn highlight(
     for (i, raw) in source.split_inclusive('\n').enumerate() {
         let mut line = Line::default();
         if numbered {
-            line.push_span(format!("{:>digits$} │ ", i + 1).fg(colors().muted));
+            line.push_span(format!("{:>digits$} │ ", i + 1).fg(palette.muted));
         } else {
-            line.push_span("│ ".fg(colors().primary));
+            line.push_span("│ ".fg(palette.muted));
         }
         // Cap work on minified or adversarial input. The original source
         // stays readable even when the grammar cannot be applied.
@@ -217,11 +219,7 @@ fn highlight(
                 line.push_span(Span::styled(part.to_owned(), s));
             }
         } else {
-            line.push_span(
-                raw.trim_end_matches('\n')
-                    .to_owned()
-                    .fg(colors().foreground),
-            );
+            line.push_span(raw.trim_end_matches('\n').to_owned().fg(palette.foreground));
         }
         lines.push(line);
     }
@@ -262,11 +260,12 @@ fn flow(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
         }
         // Keep a code gutter on wrapped rows. In prose, prefer breaking
         // before a word and only split long tokens at grapheme boundaries.
-        let indent = line
+        let gutter = line
             .spans
             .first()
-            .filter(|s| s.content.ends_with("│ ") && s.width() < width)
-            .map_or(0, Span::width);
+            .filter(|s| s.content.ends_with("│ ") && s.width() < width);
+        let indent = gutter.map_or(0, Span::width);
+        let gutter_style = gutter.map(|s| s.style);
         let mut row = Line::default();
         let mut used = 0;
         let mut trim_space = false;
@@ -287,8 +286,8 @@ fn flow(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
                         row.push_span(Span::styled(span.content[start..i].to_owned(), span.style));
                     }
                     result.push(std::mem::take(&mut row));
-                    if indent > 0 {
-                        row.push_span(format!("{:>indent$}", "│ ").fg(colors().muted));
+                    if let Some(style) = gutter_style {
+                        row.push_span(Span::styled(format!("{:>indent$}", "│ "), style));
                     }
                     start = i;
                     used = indent;
@@ -320,15 +319,15 @@ pub enum Page {
 }
 
 impl Page {
-    pub fn layout(doc: Arc<Document>, width: u16, source: bool) -> Self {
+    pub fn layout(doc: Arc<Document>, width: u16, source: bool, palette: &Palette) -> Self {
         let deadline = Instant::now() + Duration::from_millis(1500);
         if !source {
             let styled = match doc.kind {
                 Kind::Code(syntax) => Some(flow(
-                    highlight(&doc.source, Some(syntax), true, deadline),
+                    highlight(&doc.source, Some(syntax), true, deadline, palette),
                     width as usize,
                 )),
-                Kind::Markdown => markdown::layout(&doc.source, width, deadline),
+                Kind::Markdown => markdown::layout(&doc.source, width, deadline, palette),
                 _ => None,
             };
             if let Some(lines) = styled.filter(|lines| !lines.is_empty()) {
@@ -340,6 +339,10 @@ impl Page {
         Self::Plain(doc, breaks)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Plain(_, offsets) => offsets.len(),
@@ -348,7 +351,7 @@ impl Page {
     }
 
     /// Only style a link on the visible copy. The viewer never opens URLs.
-    pub fn hover(line: &mut Line<'_>, column: usize) {
+    pub fn hover(line: &mut Line<'_>, column: usize, palette: &Palette) {
         let mut end = 0;
         for span in &mut line.spans {
             end += span.width();
@@ -360,8 +363,8 @@ impl Page {
                 {
                     span.style = span
                         .style
-                        .fg(colors().primary_text)
-                        .bg(colors().primary)
+                        .fg(palette.primary_text)
+                        .bg(palette.primary)
                         .bold();
                 }
                 break;
@@ -370,6 +373,7 @@ impl Page {
     }
 
     pub fn visible(&self, skip: usize, count: usize) -> Vec<Line<'_>> {
+        let skip = skip.min(self.len());
         let end = self.len().min(skip.saturating_add(count));
         match self {
             Self::Plain(doc, offsets) => (skip..end)
@@ -392,7 +396,7 @@ mod tests {
         ```rust\nfn greet() { println!(\"hi\"); }\n```\n\nunsafe &#27;]52; &#x202e; \x1b[2J\n";
         let doc = Arc::new(Document::file("Night.MD", source.as_bytes()));
         assert!(doc.can_toggle() && !doc.clipped);
-        let page = Page::layout(doc.clone(), 70, false);
+        let page = Page::layout(doc.clone(), 70, false, &Palette::default());
         let lines = page.visible(0, 100);
         let plain = lines
             .iter()
@@ -409,7 +413,7 @@ mod tests {
                 .flat_map(|l| &l.spans)
                 .any(|span| span.content.contains("On call")
                     && span.style.add_modifier.contains(Modifier::BOLD)
-                    && span.style.fg == Some(colors().primary))
+                    && span.style.fg == Some(Palette::default().primary))
         );
         assert!(
             lines
@@ -422,7 +426,7 @@ mod tests {
             .find(|line| line.to_string().contains("fn greet()"))
             .unwrap();
         assert!(code.spans.len() > 4);
-        let raw = Page::layout(doc, 70, true);
+        let raw = Page::layout(doc, 70, true, &Palette::default());
         assert_eq!(raw.visible(0, 1)[0].to_string(), "# On call");
 
         let code = Arc::new(Document::file(
@@ -430,7 +434,7 @@ mod tests {
             "fn main() {\n\tlet name = \"早安\";\n}".as_bytes(),
         ));
         assert!(code.label.contains("Rust"));
-        let page = Page::layout(code, 19, false);
+        let page = Page::layout(code, 19, false, &Palette::default());
         let lines = page.visible(0, 20);
         assert!(lines.iter().all(|l| l.width() <= 19));
         assert!(lines[0].spans.len() > 3);
@@ -444,7 +448,7 @@ mod tests {
                       \u{60}- inline\u{60}\n\n\\- literal\n\n~~~text\n- sample\n~~~\n\n\
                       车 [Map](https://example.test)";
         let doc = Arc::new(Document::file("route.md", source.as_bytes()));
-        let page = Page::layout(doc, 15, false);
+        let page = Page::layout(doc, 15, false, &Palette::default());
         let mut lines = page.visible(0, 64);
         let plain = lines
             .iter()
@@ -457,7 +461,7 @@ mod tests {
             "  ☑ done",
             "  ☐ later",
             "8. first\n9. second",
-            "│ quote wraps\n│ here",
+            "┃ quote wraps\n┃ here",
             "- inline",
             "- literal",
             "│ - sample",
@@ -469,19 +473,45 @@ mod tests {
             .iter_mut()
             .find(|l| l.to_string().contains("Map"))
             .unwrap();
-        Page::hover(link, 3);
+        Page::hover(link, 3, &Palette::default());
         assert!(
             link.spans
                 .iter()
-                .any(|s| s.content == "Map" && s.style.bg == Some(colors().primary))
+                .any(|s| s.content == "Map" && s.style.bg == Some(Palette::default().primary))
         );
         assert!(
             !page
                 .visible(0, 64)
                 .iter()
                 .flat_map(|l| &l.spans)
-                .any(|s| s.style.bg == Some(colors().primary))
+                .any(|s| s.style.bg == Some(Palette::default().primary))
         );
+    }
+
+    #[test]
+    fn quotes_and_alerts_keep_their_own_heavy_bar_on_wrapped_rows() {
+        let palette = Palette::default();
+        for (tag, color) in [
+            ("", palette.muted),
+            ("[!NOTE]", palette.primary),
+            ("[!TIP]", palette.success),
+            ("[!IMPORTANT]", palette.secondary),
+            ("[!WARNING]", palette.warning),
+            ("[!CAUTION]", palette.danger),
+        ] {
+            let source = format!("> {tag}\n> Please check the platform number.");
+            let doc = Arc::new(Document::file("example.md", source.as_bytes()));
+            let page = Page::layout(doc, 17, false, &palette);
+            let rows = page.visible(0, usize::MAX);
+            assert!(rows.len() >= 3);
+            for line in rows {
+                let bar = &line.spans[0];
+                assert_eq!(bar.content, "┃ ");
+                assert!(bar.style.add_modifier.contains(Modifier::BOLD));
+                assert_eq!(bar.style.fg, Some(color), "{tag}");
+                assert!(!line.to_string().contains("[!"));
+            }
+        }
     }
 
     #[test]
@@ -490,7 +520,7 @@ mod tests {
             "times.md",
             "|站|At|\n|---|---:|\n|北|6|\n|南|12|".as_bytes(),
         ));
-        let page = Page::layout(doc.clone(), 18, false);
+        let page = Page::layout(doc.clone(), 18, false, &Palette::default());
         let rows = page.visible(0, 12);
         let text = rows
             .iter()
@@ -504,10 +534,10 @@ mod tests {
         for row in &rows {
             for edge in [row.spans.first().unwrap(), row.spans.last().unwrap()] {
                 assert!(edge.style.add_modifier.contains(Modifier::BOLD));
-                assert_eq!(edge.style.fg, Some(colors().primary));
+                assert_eq!(edge.style.fg, Some(Color::Rgb(255, 255, 255)));
             }
         }
-        let page = Page::layout(doc, 10, false);
+        let page = Page::layout(doc, 10, false, &Palette::default());
         let rows = page.visible(0, 20);
         assert!(rows.iter().all(|l| l.width() <= 10));
         let text = rows
@@ -526,8 +556,8 @@ mod tests {
         assert_eq!(lines[1].to_string(), "window");
         let lines = flow(
             vec![Line::from(vec![
-                "3 │ ".fg(colors().muted),
-                "abcde你好世界".fg(colors().primary),
+                "3 │ ".fg(Palette::default().muted),
+                "abcde你好世界".fg(Palette::default().primary),
             ])],
             11,
         );
@@ -535,7 +565,7 @@ mod tests {
         assert!(lines[1].to_string().starts_with("  │ "));
         assert_eq!(
             lines[1].spans.last().unwrap().style.fg,
-            Some(colors().primary)
+            Some(Palette::default().primary)
         );
     }
 
@@ -556,7 +586,7 @@ mod tests {
         assert!(lines.clipped && lines.source.lines().count() == MAX_LINES);
         let deep = Document::file("deep.md", "> ".repeat(128).as_bytes());
         assert!(matches!(
-            Page::layout(Arc::new(deep), 18, false),
+            Page::layout(Arc::new(deep), 18, false, &Palette::default()),
             Page::Plain(..)
         ));
     }

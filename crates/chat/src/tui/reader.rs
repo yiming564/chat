@@ -158,7 +158,12 @@ impl Reader {
                 let doc = doc.clone();
                 let source = self.source;
                 self.job = Some(Box::pin(background(move || {
-                    Ok(Output::Page(Page::layout(doc, size.width, source)))
+                    Ok(Output::Page(Page::layout(
+                        doc,
+                        size.width,
+                        source,
+                        colors(),
+                    )))
                 })));
             }
             Content::Image(_, image) => {
@@ -346,7 +351,7 @@ impl Reader {
                     && area.contains((x, y).into())
                     && let Some(line) = visible.get_mut(usize::from(y - area.y))
                 {
-                    Page::hover(line, usize::from(x - area.x));
+                    Page::hover(line, usize::from(x - area.x), colors());
                 }
                 frame.render_widget(Paragraph::new(visible).fg(colors().foreground), area);
                 if page.len() > self.height {

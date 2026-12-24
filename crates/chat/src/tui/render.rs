@@ -57,25 +57,7 @@ pub(super) fn action_row<'a>(
     }
 }
 
-pub(super) fn truncate(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut used = 0;
-    let mut clipped = String::new();
-    for cluster in text.graphemes(true) {
-        used += cluster.width();
-        if used >= width {
-            break;
-        }
-        clipped.push_str(cluster);
-    }
-    clipped.push('…');
-    clipped
-}
+pub(super) use chat_terminal::truncate;
 
 fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let (label, color) = match ui.socket {

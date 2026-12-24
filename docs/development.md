@@ -8,6 +8,7 @@
 | --- | --- |
 | [chat-protocol](../crates/protocol/src/lib.rs) | Deterministic CBOR, crypto adapters, signed state transitions, ratchets, inclusion proofs and encrypted content |
 | [chat-client](../crates/client/src/lib.rs) | Transport policy, device state, durable outbox, trust, sending and synchronization |
+| [chat-terminal](../crates/terminal/src/lib.rs) | Locale, palette, safe text, measured wrapping and document rendering without a running client |
 | [chat](../crates/chat/src/main.rs) | Clap commands and the asynchronous Ratatui interface |
 | [chatd](../crates/chatd/src/main.rs) | Administration, HTTP and WS endpoints, PostgreSQL transactions and Valkey sessions |
 

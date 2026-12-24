@@ -1,7 +1,7 @@
 //! Structural margins belong to the Markdown events. Do not rewrite text
 //! that happens to start with a dash, including escapes and code samples.
-use super::{SYNTAXES, colors, flow, highlight, tr};
-use crate::tui::render::truncate;
+use super::{Palette, SYNTAXES, flow, highlight, tr};
+use crate::truncate;
 use ratatui::{
     style::{Style, Stylize},
     text::{Line, Span},
@@ -15,7 +15,7 @@ use tui_markdown::{
 };
 
 #[derive(Clone)]
-struct MarkdownStyle;
+struct MarkdownStyle(Palette);
 
 impl StyleSheet for MarkdownStyle {
     fn heading_marker(&self, _: u8) -> &str {
@@ -24,23 +24,23 @@ impl StyleSheet for MarkdownStyle {
     fn heading(&self, level: u8) -> Style {
         Style::new()
             .fg(if level == 1 {
-                colors().primary
+                self.0.primary
             } else {
-                colors().secondary
+                self.0.secondary
             })
             .bold()
     }
     fn code(&self) -> Style {
-        Style::new().fg(colors().warning).bg(colors().surface)
+        Style::new().fg(self.0.warning).bg(self.0.surface)
     }
     fn link(&self) -> Style {
-        Style::new().fg(colors().primary).underlined()
+        Style::new().fg(self.0.primary).underlined()
     }
     fn table_header(&self) -> Style {
-        Style::new().bold()
+        Style::new().fg(self.0.foreground).bold()
     }
     fn table_border(&self) -> Style {
-        Style::new().fg(colors().muted)
+        Style::new().fg(self.0.muted)
     }
 }
 
@@ -98,8 +98,8 @@ fn table_panels(events: Vec<Event<'_>>, width: usize) -> Option<Vec<Vec<Event<'_
 
 /// tui-markdown provides aligned, wrapped cells. Only touch the generated
 /// border spans of an isolated table. Box characters in a cell stay literal.
-fn frame_table(lines: &mut [Line<'static>]) {
-    let edge = Style::new().fg(colors().primary).bold();
+fn frame_table(lines: &mut [Line<'static>], palette: &Palette) {
+    let edge = Style::new().fg(palette.table_frame).bold();
     let mut header = true;
     for line in lines {
         match line.spans.as_mut_slice() {
@@ -112,7 +112,7 @@ fn frame_table(lines: &mut [Line<'static>]) {
                     let middle = rule.content.trim_matches(['├', '┤']).to_owned();
                     *line = Line::from(vec![
                         Span::styled("┠", edge),
-                        middle.fg(colors().muted),
+                        middle.fg(palette.muted),
                         Span::styled("┨", edge),
                     ]);
                 } else {
@@ -146,13 +146,14 @@ fn frame_table(lines: &mut [Line<'static>]) {
     }
 }
 
-struct Layout {
+struct Layout<'p> {
+    palette: &'p Palette,
     width: usize,
     margins: Vec<Margin>,
     lines: Vec<Line<'static>>,
 }
 
-impl Layout {
+impl Layout<'_> {
     fn inner(&self) -> Option<usize> {
         let indent: usize = self.margins.iter().map(|m| m.rest.width()).sum();
         self.width.checked_sub(indent).filter(|n| *n >= 2)
@@ -182,7 +183,7 @@ impl Layout {
             return Some(());
         }
         let width = self.inner()?.min(240);
-        let options = Options::new(MarkdownStyle)
+        let options = Options::new(MarkdownStyle(*self.palette))
             .table_row_dividers(true)
             .table_width(width as u16);
         let table = matches!(events.first(), Some(Event::Start(Tag::Table(_))));
@@ -207,7 +208,7 @@ impl Layout {
                 })
                 .collect();
             if table {
-                frame_table(&mut lines);
+                frame_table(&mut lines, self.palette);
             }
             self.block(lines)?;
         }
@@ -216,7 +217,7 @@ impl Layout {
 
     fn quote(&mut self, kind: Option<BlockQuoteKind>) -> Option<()> {
         use BlockQuoteKind::*;
-        let c = colors();
+        let c = self.palette;
         let (label, color) = match kind {
             Some(Note) => (tr("Note", "备注"), c.primary),
             Some(Tip) => (tr("Tip", "提示"), c.success),
@@ -228,7 +229,7 @@ impl Layout {
         self.separate();
         self.margins.push(Margin {
             first: None,
-            rest: "│ ".fg(color),
+            rest: "┃ ".fg(color).bold(),
         });
         if !label.is_empty() {
             self.block(vec![Line::from(label.fg(color).bold())])?;
@@ -237,13 +238,19 @@ impl Layout {
     }
 }
 
-pub(super) fn layout(source: &str, width: u16, deadline: Instant) -> Option<Vec<Line<'static>>> {
+pub(super) fn layout(
+    source: &str,
+    width: u16,
+    deadline: Instant,
+    palette: &Palette,
+) -> Option<Vec<Line<'static>>> {
     let extensions = Extensions::ENABLE_TABLES
         | Extensions::ENABLE_STRIKETHROUGH
         | Extensions::ENABLE_TASKLISTS
         | Extensions::ENABLE_GFM;
     let mut parser = Parser::new_ext(source, extensions);
     let mut output = Layout {
+        palette,
         width: usize::from(width),
         lines: vec![],
         margins: vec![],
@@ -288,17 +295,17 @@ pub(super) fn layout(source: &str, width: u16, deadline: Instant) -> Option<Vec<
                     Some(n) => {
                         let label = format!("{n}. ");
                         *n = n.saturating_add(1);
-                        label.fg(colors().primary)
+                        label.fg(palette.muted)
                     }
-                    None => "• ".fg(colors().primary),
+                    None => "• ".fg(palette.muted),
                 };
                 output.margins.push(Margin::item(marker));
             }
             Event::TaskListMarker(checked) => {
                 let checkbox = if checked {
-                    "☑ ".fg(colors().success)
+                    "☑ ".fg(palette.success)
                 } else {
-                    "☐ ".fg(colors().muted)
+                    "☐ ".fg(palette.muted)
                 };
                 *output.margins.last_mut()? = Margin::item(checkbox);
             }
@@ -332,17 +339,17 @@ pub(super) fn layout(source: &str, width: u16, deadline: Instant) -> Option<Vec<
                 let mut lines = Vec::new();
                 if !lang.is_empty() {
                     lines.push(Line::from(vec![
-                        "╭ ".fg(colors().primary),
-                        truncate(&crate::clean(lang), 32).fg(colors().muted).bold(),
+                        "╭ ".fg(palette.muted),
+                        truncate(&crate::clean(lang), 32).fg(palette.muted).bold(),
                     ]));
                 }
-                lines.extend(highlight(&code, syntax, false, deadline));
+                lines.extend(highlight(&code, syntax, false, deadline, palette));
                 output.block(lines)?;
             }
             Event::Rule => {
                 output.flush(&mut events)?;
                 output.block(vec![Line::from(
-                    "─".repeat(output.inner()?.min(80)).fg(colors().border),
+                    "─".repeat(output.inner()?.min(80)).fg(palette.border),
                 )])?;
             }
             other => events.push(other),

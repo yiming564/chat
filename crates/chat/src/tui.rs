@@ -1,7 +1,7 @@
 mod auth;
 mod commands;
 mod controls;
-mod document;
+use chat_terminal::document;
 mod editor;
 mod files;
 mod graphics;

@@ -1,6 +1,6 @@
 //! One executable for interactive and scripted use.
 mod i18n;
-mod palette;
+use chat_terminal::{clean, palette};
 use palette::default_dir;
 mod tui;
 
@@ -11,7 +11,6 @@ use chat_client::{Client, FileKind, Setup, Transport, profile_path, profiles, se
 use chat_protocol::{
     Id, MAX_TEXT,
     room::{Action, Room},
-    unsafe_char,
 };
 use clap::{Args, Parser, Subcommand};
 use std::{
@@ -221,18 +220,6 @@ fn read_text(text: Option<String>) -> Result<String> {
         .read_to_string(&mut input)?;
     ensure!(input.len() <= MAX_TEXT, "text exceeds 1 MiB");
     Ok(input)
-}
-
-pub(crate) fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if (unsafe_char(c) && c != '\n') || c == '\u{10eeee}' {
-                '\u{fffd}'
-            } else {
-                c
-            }
-        })
-        .collect()
 }
 
 pub(crate) fn status(client: &Client, room: &Room) -> &'static str {
