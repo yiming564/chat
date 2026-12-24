@@ -91,6 +91,7 @@ impl Ui {
     }
 
     fn open(&mut self, panel: Panel) {
+        self.controls.dragging = None;
         self.controls.details = None;
         self.controls.can_save = false;
         self.controls.upload = None;
@@ -387,6 +388,32 @@ mod tests {
         ui.panel_offset = 100;
         assert!(frame(&mut ui, 90, 12).contains("/quit"));
         frame(&mut ui, 28, 10);
+    }
+
+    #[test]
+    fn room_width_survives_narrow_windows_and_resets_on_demand() {
+        let mut ui = Ui::new(view(Id::new(), Id::new()));
+        let width = |ui: &mut Ui, columns| {
+            frame(ui, columns, 19);
+            ui.controls.sidebar.map_or(0, |area| area.width)
+        };
+        assert_eq!(width(&mut ui, 120), 30);
+        for _ in 0..6 {
+            ui.key(KeyEvent::new(KeyCode::Right, Mod::ALT));
+            width(&mut ui, 120);
+        }
+        assert_eq!(width(&mut ui, 120), 42);
+        assert_eq!(width(&mut ui, 72), 36);
+        assert_eq!(width(&mut ui, 63), 0);
+        assert_eq!(width(&mut ui, 120), 42);
+        ui.key(KeyEvent::new(KeyCode::Char('0'), Mod::ALT));
+        assert_eq!(width(&mut ui, 120), 30);
+        for _ in 0..22 {
+            ui.key(KeyEvent::new(KeyCode::Left, Mod::ALT));
+            width(&mut ui, 120);
+        }
+        assert_eq!(width(&mut ui, 120), 16);
+        assert_eq!(ui.editor.text, "");
     }
 
     #[test]

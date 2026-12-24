@@ -63,17 +63,23 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     } else {
         "E2EE"
     };
-    let tail = format!(" {busy}   ● {label} ");
+    let brand = " chat ";
+    let tail = format!(" {busy} ● {label} ");
     let name = truncate(
         &ui.view.name,
-        (area.width as usize).saturating_sub(tail.width() + 12),
+        (area.width as usize).saturating_sub(tail.width() + brand.width() + 4),
     );
     let account = format!(" {name} ▾ ");
-    let fill = (area.width as usize).saturating_sub(tail.width() + 8 + account.width());
-    let rect = Rect::new(area.x + 8, area.y, account.width() as u16, 1);
+    let fill = (area.width as usize).saturating_sub(tail.width() + brand.width() + account.width());
+    let rect = Rect::new(
+        area.x + brand.width() as u16,
+        area.y,
+        account.width() as u16,
+        1,
+    );
     ui.controls.hit(rect, Action::Lock);
     let title = Line::from(vec![
-        Span::styled("  chat  ", Style::new().bg(ACCENT).fg(BG).bold()),
+        Span::styled(brand, Style::new().bg(ACCENT).fg(BG).bold()),
         account.fg(TEXT).bold(),
         " ".repeat(fill).into(),
         tail.fg(color),
@@ -97,6 +103,14 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let mut inner = boxes.inner(area);
     f.render_widget(boxes, area);
     ui.controls.sidebar = Some(area);
+    let grip = Rect::new(area.right() - 1, area.y + area.height / 2, 1, 1);
+    let dragging = ui.controls.dragging.is_some();
+    f.render_widget(
+        Paragraph::new("↔")
+            .fg(if dragging { BG } else { ACCENT })
+            .bg(if dragging { ACCENT } else { BG }),
+        grip,
+    );
     inner.height = inner.height.saturating_sub(1);
     let middle = inner.width / 2;
     for (x, w, title, command) in [
@@ -404,7 +418,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         match kind {
             Segment::Gap => {}
             Segment::Day => {
-                let day = format!("──  {}  ──", m.when.day);
+                let day = format!("── {} ──", m.when.day);
                 f.render_widget(Paragraph::new(day).fg(MUTED).centered(), hit);
             }
             Segment::Sender => f.render_widget(author(), hit),
@@ -500,7 +514,7 @@ fn suggestions(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let h = capacity as u16 + 2;
     let rect = Rect::new(area.x, area.bottom() - h, area.width.min(82), h);
     f.render_widget(Clear, rect);
-    let block = panel(tr("Commands  ↑ ↓  Tab", "命令  ↑ ↓  Tab")).bg(SURFACE);
+    let block = panel(tr("Commands ↑↓ Tab", "命令 ↑↓ Tab")).bg(SURFACE);
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let index = ui.controls.selection.min(choices.len() - 1);
@@ -569,7 +583,7 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
     f.render_widget(Clear, rect);
     let block = panel(&p.title)
         .bg(SURFACE)
-        .title_bottom(Line::from(" PgUp / PgDn   Esc ").fg(MUTED).right_aligned());
+        .title_bottom(Line::from(" PgUp/PgDn · Esc ").fg(MUTED).right_aligned());
     let mut inner = block.inner(rect).inner(Margin::new(1, 1));
     f.render_widget(block, rect);
     let y = inner.bottom() - 1;
@@ -622,6 +636,16 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
 fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let info = if let Some(error) = &ui.error {
         format!(" ! {error}").fg(ERROR)
+    } else if ui.controls.dragging.is_some()
+        && let Some(rooms) = ui.controls.sidebar
+    {
+        format!(
+            " {} · {} · Alt+0 {}",
+            tr("Rooms", "房间"),
+            rooms.width,
+            tr("reset", "重置")
+        )
+        .fg(ACCENT)
     } else if let Some(p) = ui.transfer {
         let stage = match p.stage {
             "Uploading" => tr("Uploading", "上传中"),
@@ -634,7 +658,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             .checked_div(p.total)
             .unwrap_or(100);
         format!(
-            " {stage}   {done:3}%   {} / {} KiB",
+            " {stage} {done}% · {}/{} KiB",
             p.bytes.div_ceil(1024),
             p.total.div_ceil(1024)
         )
@@ -650,11 +674,11 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     } else {
         let mut x = area.x;
         for (label, action) in [
-            (tr(" F1 help  ", " F1 帮助  "), Action::Help),
-            (tr(" Tab rooms  ", " Tab 房间  "), Action::NextRoom),
-            (tr(" F2 accounts  ", " F2 账号  "), Action::Lock),
-            (tr(" F3 details  ", " F3 详情  "), Action::Latest),
-            (tr(" F4 images  ", " F4 图片  "), Action::Images),
+            (tr(" F1 help ", " F1 帮助 "), Action::Help),
+            (tr(" Tab rooms ", " Tab 房间 "), Action::NextRoom),
+            (tr(" F2 accounts ", " F2 账号 "), Action::Lock),
+            (tr(" F3 details ", " F3 详情 "), Action::Latest),
+            (tr(" F4 images ", " F4 图片 "), Action::Images),
         ] {
             let w = label.width() as u16;
             if x + w <= area.right() {
@@ -667,7 +691,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             }
         }
         let remaining = Rect::new(x, area.y, area.right() - x, 1);
-        let label = tr(" PgUp history    Ctrl+C quit", " PgUp 历史    Ctrl+C 退出");
+        let label = tr(" PgUp history  Ctrl+C quit", " PgUp 历史  Ctrl+C 退出");
         f.render_widget(
             Paragraph::new(if remaining.width >= label.width() as u16 {
                 label
@@ -703,10 +727,11 @@ pub fn draw(f: &mut Frame<'_>, ui: &mut Ui) {
     header(f, top, ui);
     let chat = if area.width >= 72 {
         let [rooms, chat] =
-            Layout::horizontal([Length((area.width / 4).clamp(23, 36)), Min(35)]).areas(body);
+            Layout::horizontal([Length(ui.controls.room_width(area.width)), Min(35)]).areas(body);
         sidebar(f, rooms, ui);
         chat
     } else {
+        ui.controls.dragging = None;
         body
     };
     let [timeline_area, composer] = Layout::vertical([Min(5), Length(3)]).areas(chat);

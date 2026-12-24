@@ -156,16 +156,20 @@ pub fn matches(input: &str) -> Vec<&'static Command> {
 pub fn help() -> Vec<String> {
     let mut lines = vec![
         tr(
-            "Enter          Send or run       Alt+Enter   New line",
-            "Enter          发送或执行      Alt+Enter   换行",
+            "Enter send or run · Alt+Enter new line",
+            "Enter 发送或执行 · Alt+Enter 换行",
         ),
         tr(
-            "Tab / ↑ ↓      Complete or change rooms",
-            "Tab / ↑ ↓      补全命令或切换房间",
+            "Tab/↑↓ Complete or change rooms",
+            "Tab/↑↓ 补全命令或切换房间",
         ),
         tr(
-            "PgUp / PgDn    Scroll · mouse wheel also works",
-            "PgUp / PgDn    滚动，也可以使用鼠标滚轮",
+            "PgUp/PgDn Scroll · mouse wheel also works",
+            "PgUp/PgDn 滚动，也可以使用鼠标滚轮",
+        ),
+        tr(
+            "Drag the room divider · Alt+←/→ resize · Alt+0 reset",
+            "拖动房间分隔线 · Alt+←/→ 调整宽度 · Alt+0 重置",
         ),
         tr(
             "Click a message or F3 for its time and attachment details.",
@@ -176,12 +180,12 @@ pub fn help() -> Vec<String> {
             "拖放本地文件，检查目标房间后再确认。",
         ),
         tr(
-            "F1 help    F2 lock    Esc close    Ctrl+U clear    Ctrl+C quit",
-            "F1 帮助    F2 锁定    Esc 关闭    Ctrl+U 清空    Ctrl+C 退出",
+            "F1 help · F2 lock · Esc close · Ctrl+U clear · Ctrl+C quit",
+            "F1 帮助 · F2 锁定 · Esc 关闭 · Ctrl+U 清空 · Ctrl+C 退出",
         ),
         tr(
-            "//text         Send a literal leading slash",
-            "//text         发送以斜杠开头的文本",
+            "//text Send a literal leading slash",
+            "//text 发送以斜杠开头的文本",
         ),
         "",
     ]
@@ -191,7 +195,7 @@ pub fn help() -> Vec<String> {
     lines.extend(
         COMMANDS
             .iter()
-            .map(|c| format!("{:<28} {}", c.usage(), c.description())),
+            .map(|c| format!("{} · {}", c.usage(), c.description())),
     );
     lines
 }

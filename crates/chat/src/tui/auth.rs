@@ -100,9 +100,9 @@ impl Screen {
     fn title(self) -> &'static str {
         match self {
             Self::Login => tr("Sign in", "登录"),
-            Self::Register => tr("Register  ·  1/3", "注册  ·  1/3"),
-            Self::Verify => tr("Verify email  ·  2/3", "验证邮箱  ·  2/3"),
-            Self::Identity => tr("Create identity  ·  3/3", "创建身份  ·  3/3"),
+            Self::Register => tr("Register · 1/3", "注册 · 1/3"),
+            Self::Verify => tr("Verify email · 2/3", "验证邮箱 · 2/3"),
+            Self::Identity => tr("Create identity · 3/3", "创建身份 · 3/3"),
             Self::Accounts => tr("Choose an account", "选择账号"),
         }
     }
@@ -424,16 +424,15 @@ impl Form {
             return;
         }
         let w = (area.width - 2).min(70);
-        let h = area.height.min(
-            if self.screen == Screen::Identity || self.screen == Screen::Accounts {
-                25
-            } else {
-                20
-            },
-        );
+        let rows = if self.screen == Screen::Accounts {
+            (self.profiles.len() + 2).min(17)
+        } else {
+            self.screen.fields().len() * 3
+        };
+        let h = area.height.min((rows as u16 + 8).max(12));
         let bounds = Rect::new((area.width - w) / 2, (area.height - h) / 2, w, h);
         let row = |n| Rect::new(bounds.x + 2, bounds.y + n, w - 4, 1);
-        let title = format!("chat   /   {}", self.screen.title());
+        let title = format!("chat / {}", self.screen.title());
         f.render_widget(panel(&title).bg(SURFACE), bounds);
         let note = match self.screen {
             Screen::Login => tr(
@@ -477,11 +476,11 @@ impl Form {
             for i in start..(start + visible).min(count) {
                 let line = row(3 + (i - start) as u16);
                 let text = if let Some(p) = self.profiles.get(i) {
-                    format!("  @{}   {}", p.username, p.server)
+                    format!(" @{} · {}", p.username, p.server)
                 } else if i == self.profiles.len() {
-                    tr("  + Sign in to another account", "  + 登录其他账号").into()
+                    tr(" + Sign in to another account", " + 登录其他账号").into()
                 } else {
-                    tr("  + Register", "  + 注册新账号").into()
+                    tr(" + Register", " + 注册新账号").into()
                 };
                 let style = if self.focus == i {
                     (ACCENT, ACTIVE)
@@ -552,8 +551,8 @@ impl Form {
         } else {
             (
                 tr(
-                    "Tab / ↑ ↓   Enter   F2 switch   Ctrl+C quit",
-                    "Tab / ↑ ↓ 切换输入框  Enter 确认  F2 切换  Ctrl+C 退出",
+                    "Tab/↑↓ · Enter · F2 switch · Ctrl+C quit",
+                    "Tab/↑↓ 切换输入框 · Enter 确认 · F2 切换 · Ctrl+C 退出",
                 ),
                 MUTED,
             )

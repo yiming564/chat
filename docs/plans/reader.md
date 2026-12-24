@@ -11,13 +11,14 @@ Let a user inspect an encrypted attachment without leaving the terminal, and dow
 - [x] Check terminal reports and the 0.2.0 client. A basic Kitty reply did not prove support for Unicode placeholders. VS Code can return that reply while drawing placeholder characters as text.
 - [x] Prefer a working renderer in VS Code, including SSH sessions, and test negotiation with Windows Terminal.
 - [x] Adapt native paths, profile persistence, terminal queries and shutdown to all three systems.
-- [ ] Add a draggable room divider with keyboard controls and tighten spacing across account selection, attachment metadata and transfer status.
+- [x] Add a draggable room divider with keyboard controls and tighten spacing across account selection, attachment metadata and transfer status.
 - [ ] Open full-size original pictures, highlighted code and styled Markdown from the selected message. Keep the reader responsive, bounded and read-only. Preserve the save action and exact timestamp.
 - [ ] Build, test and archive both binaries on five native runner targets. Publish checksums and bilingual release notes with the assets for the matching tag.
 - [ ] Check the workspace, terminal interaction, service and packaging against the [development guide](../development.md).
 
 ## Checkpoints
 
+- Tested both edges of the room divider, keyboard controls and window clamping. The Linux PTY suite passed after dragging and resetting the sidebar. Regenerated the README SVG from the same renderer.
 - Passed client unit checks for paths and capability negotiation, plus `python3 tests/integration.py --terminal-only` on Linux. The PTY exercises real encoders with simulated terminal responses. Native runners will check each package separately.
 - Baseline is `v0.2.0`. No database or protocol change is planned. Leave unrelated local files outside the release.
 - A drag across SSH can deliver a path known only to the host. A local client must be able to use the native path directly. Never send a failed drop as a message without user intent.

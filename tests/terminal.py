@@ -228,7 +228,7 @@ def onboarding(work, env, chat, url):
         term.until("在线")
         assert password.encode() not in term.raw
         term.type("\x1bOQ")
-        term.until("选择账号")
+        term.until("chat / 选择账号")
         term.click("@SunBird")
         term.until("账号密码")
         term.type("incorrect\r")
@@ -286,6 +286,22 @@ def interactions(work, env, chat, url):
         term.until("Private request")
         term.click("/accept")
         term.until("Spruce")
+        # Drag the right border, release at a different column and reset.
+        def grip():
+            return next(row.index("↔") for row in term.cells if "↔" in row)
+        assert grip() == 26
+        term.type("\x1b[<0;27;15M\x1b[<32;39;16M")
+        term.until("Rooms · 39 · Alt+0 reset")
+        assert grip() == 38
+        term.type("\x1b[<0;33;15m")
+        term.until("F1 help")
+        assert grip() == 32
+        term.type("\x1b[1;3D")
+        term.until("F1 help")
+        assert grip() == 30
+        term.type("\x1b0")
+        term.until("F1 help")
+        assert grip() == 26
         assert term.probed
         term.type("\x1b[200~" + r'"C:\Users\Lin Yu\From home.png"' + "\x1b[201~")
         term.until("Path unavailable here")
@@ -340,7 +356,7 @@ def interactions(work, env, chat, url):
         term.type("/fi\t" + str(note) + "\r")
         term.until("Send attachment?")
         term.type("y")
-        term.until("small note.txt")
+        term.until("small note.txt · File · ")
         assert "[file] small note.txt" in b("history", room)
         term.type("\x1bOR")
         term.until("Message #")

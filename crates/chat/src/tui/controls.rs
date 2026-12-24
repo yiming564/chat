@@ -30,6 +30,9 @@ pub enum Action {
 pub struct Controls {
     pub hits: Vec<(Rect, Action)>,
     pub sidebar: Option<Rect>,
+    preferred_width: Option<u16>,
+    max_width: u16,
+    pub dragging: Option<u16>,
     pub selection: usize,
     pub dismissed: bool,
     pub upload: Option<Upload>,
@@ -41,6 +44,54 @@ impl Controls {
     pub fn begin(&mut self) {
         self.hits.clear();
         self.sidebar = None;
+    }
+
+    // Remember the user's width for this session. A smaller viewport may
+    // temporarily constrain the sidebar without changing that preference.
+    pub fn room_width(&mut self, columns: u16) -> u16 {
+        self.max_width = columns.saturating_sub(36);
+        self.preferred_width
+            .unwrap_or_else(|| (columns / 4).clamp(23, 36))
+            .clamp(16, self.max_width.max(16))
+    }
+
+    fn resize(&mut self, width: u16) {
+        self.preferred_width = Some(width.clamp(16, self.max_width.max(16)));
+    }
+
+    fn drag(&mut self, mouse: MouseEvent) -> bool {
+        let Some(sidebar) = self.sidebar else {
+            self.dragging = None;
+            return false;
+        };
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dragging = None;
+                if (sidebar.y..sidebar.bottom()).contains(&mouse.row)
+                    && (sidebar.right() - 1..=sidebar.right()).contains(&mouse.column)
+                {
+                    self.dragging = Some(sidebar.right() - mouse.column);
+                    return true;
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(offset) = self.dragging {
+                    let width = mouse
+                        .column
+                        .saturating_add(offset)
+                        .saturating_sub(sidebar.x);
+                    if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                        self.dragging = None;
+                    }
+                    if width != sidebar.width {
+                        self.resize(width);
+                    }
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     pub fn hit(&mut self, rect: Rect, action: Action) {
@@ -375,6 +426,22 @@ impl Ui {
         }
         self.error = None;
         self.notice = None;
+        self.controls.dragging = None;
+        if key.modifiers == Mod::ALT
+            && matches!(
+                key.code,
+                KeyCode::Left | KeyCode::Right | KeyCode::Char('0')
+            )
+            && let Some(sidebar) = self.controls.sidebar
+        {
+            match key.code {
+                KeyCode::Left => self.controls.resize(sidebar.width.saturating_sub(2)),
+                KeyCode::Right => self.controls.resize(sidebar.width.saturating_add(2)),
+                KeyCode::Char('0') => self.controls.preferred_width = None,
+                _ => return false,
+            }
+            return false;
+        }
         let n = self.suggestions().len();
         match key.code {
             KeyCode::F(1) => self.open(Panel::help()),
@@ -408,6 +475,9 @@ impl Ui {
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        if self.controls.drag(mouse) {
+            return false;
+        }
         let point = (mouse.column, mouse.row).into();
         match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {

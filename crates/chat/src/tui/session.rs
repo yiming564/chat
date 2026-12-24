@@ -91,7 +91,7 @@ impl Message {
             };
             format!("{:.1} {unit}", size as f64 / f64::from(scale))
         };
-        format!("{name}  ·  {kind}  ·  {display}  ·  #{position}")
+        format!("{name} · {kind} · {display} · #{position}")
     }
 
     fn capture(client: &Client, row: chat_client::Line) -> Result<Self> {
@@ -250,7 +250,7 @@ pub struct Reply {
 fn identity(c: &Client, id: Id) -> Result<Panel> {
     let person = c.contact(id)?;
     let mut lines = vec![
-        format!("{}  @{}", person.display(), person.name()),
+        format!("{} @{}", person.display(), person.name()),
         if id == c.user() {
             tr("Your account", "你的账号")
         } else if person.verified {
@@ -295,7 +295,7 @@ fn members(c: &Client, room: Id) -> Result<Panel> {
             tr("member", "成员")
         };
         lines.push(format!(
-            "{role:<8} {}  {}  {}",
+            "{role} · {} {} {}",
             c.handle(user),
             person.display(),
             if person.verified { "✓" } else { "" }
