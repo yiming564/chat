@@ -13,7 +13,7 @@ Give the [messenger](../specs/messaging.md) a selectable, keyboard-accessible ti
 - [x] Reserve Tab for completion. Require `@username` for TUI user arguments and complete known users locally. Keep CLI usernames unchanged.
 - [x] Add two-row room summaries, styled mentions, hover, selection, copy and a contextual menu. A second click opens attachments only.
 - [x] Use semantic palette roles and a local-only TUI palette editor. Improve Markdown lists, wrapping, tasks, quotes, tables, links and fences.
-- [ ] Review all crates, deployment and tests. Consolidate duplicate work and cover changed interactions in focused checks.
+- [x] [Review all crates, deployment and tests](review.md). Consolidate duplicate work and cover changed interactions in focused checks.
 
 ## Verification
 
