@@ -37,6 +37,8 @@
 
 Use a private Linux development machine with Docker Engine 25+, current Compose, OpenSSL, Python 3, Rust and a C toolchain. Start from a fresh checkout. This demo keeps all services on loopback and displays test verification codes locally. It never sends mail to the internet.
 
+The demo starts PostgreSQL and Valkey in containers. To use [services on the host](docs/deploy.md#use-host-services), set `CHAT_DATABASE_URL`, `CHAT_VALKEY_URL` or both in `.env` before starting Compose.
+
 ### 1. Start the relay and test inbox
 
 ```sh

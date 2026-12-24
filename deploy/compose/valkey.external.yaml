@@ -1,0 +1,4 @@
+services:
+  chatd:
+    environment:
+      CHAT_VALKEY_URL: ${CHAT_VALKEY_URL}

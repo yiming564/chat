@@ -1,5 +1,6 @@
-"""Exercise the shipped unit and an isolated Compose project."""
+"""Exercise the shipped unit and isolated Compose projects."""
 import contextlib
+import json
 import os
 from pathlib import Path
 import secrets
@@ -10,7 +11,7 @@ import subprocess
 import time
 import urllib.request
 
-from integration import port, run, start
+from integration import port, run
 from scenarios import Device
 
 
@@ -70,6 +71,51 @@ def register_with_demo_inbox(device, smtp_port):
         mail.wait(8)
 
 
+def compose_command(project, env_file):
+    return ["docker", "compose", "--project-name", project, "--env-file", env_file,
+            "--file", "compose.yaml"]
+
+
+@contextlib.contextmanager
+def restored_relay(work, project, env, credentials):
+    """Use the first project's stores over loopback, with a separate DB and keyspace."""
+    config = work / "restore.env"
+    config.touch(mode=0o600)
+    base = compose_command(project + "-restore", config)
+    env = dict(env, CHAT_PORT=str(port()))
+    pg = (f"postgres://chat:{credentials['CHAT_DB_PASSWORD']}@127.0.0.1:"
+          f"{env['CHAT_PG_PORT']}/restored?sslmode=disable")
+    kv = f"redis://:{credentials['CHAT_KV_PASSWORD']}@127.0.0.1:{env['CHAT_KV_PORT']}/1"
+
+    def compose(*args):
+        return run([*base, *args], env=env)
+
+    def configure(bundled, **settings):
+        config.write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
+        model = json.loads(compose("config", "--format", "json"))
+        relay = model["services"]["chatd"]
+        assert set(model["services"]) == {"chatd"} | bundled
+        dependencies = relay.get("depends_on", {})
+        assert set(dependencies) == bundled
+        assert all(d["condition"] == "service_healthy" for d in dependencies.values())
+        assert ("chat-postgres" in model.get("volumes", {})) == ("postgres" in bundled)
+        for key in ("CHAT_DATABASE_URL", "CHAT_VALKEY_URL"):
+            if key in settings:
+                assert relay["environment"][key] == settings[key]
+
+    # Omit each external service's bootstrap credentials entirely.
+    configure({"valkey"}, CHAT_DATABASE_URL=pg, CHAT_KV_PASSWORD=credentials["CHAT_KV_PASSWORD"])
+    configure({"postgres"}, CHAT_VALKEY_URL=kv, CHAT_DB_PASSWORD=credentials["CHAT_DB_PASSWORD"],
+              CHAT_PG_ADMIN_PASSWORD=credentials["CHAT_PG_ADMIN_PASSWORD"])
+    configure(set(), CHAT_DATABASE_URL=pg, CHAT_VALKEY_URL=kv)
+    print("PASS  independent PostgreSQL and Valkey DSNs, dependencies and volumes", flush=True)
+    try:
+        compose("up", "--wait", "--wait-timeout", "30", "--pull", "never")
+        yield f"http://127.0.0.1:{env['CHAT_PORT']}"
+    finally:
+        compose("down", "--timeout", "4")
+
+
 def compose_check(work, image, chat):
     project = "chat-test-" + secrets.token_hex(6)
     env_file = work / "compose.env"
@@ -83,13 +129,11 @@ def compose_check(work, image, chat):
     env.update(CHAT_PORT=str(port()), CHAT_PG_PORT=str(port()), CHAT_KV_PORT=str(port()),
                CHATD_IMAGE=image)
     url = f"http://127.0.0.1:{env['CHAT_PORT']}"
-    base = ["docker", "compose", "--project-name", project, "--env-file", env_file,
-            "--file", "compose.yaml"]
+    base = compose_command(project, env_file)
 
     def compose(*args):
         return run([*base, *args], env=env)
 
-    compose("config", "--quiet")
     try:
         compose("up", "--wait", "--wait-timeout", "75", "--pull", "never")
         ready(url)
@@ -110,20 +154,16 @@ def compose_check(work, image, chat):
         assert "TABLE DATA public messages" in run([*base,*pg,"pg_restore","--list"], data=archive, env=env)
         compose(*pg,"createdb","-U","chat_admin","-O","chat","restored")
         run([*base,*pg,"pg_restore","-U","chat_admin","-d","restored","--exit-on-error"],data=archive,env=env)
-        credentials = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
-        copy = dict(env, CHAT_LISTEN=f"127.0.0.1:{port()}",
-                    CHAT_DATABASE_URL=f"postgres://chat:{credentials['CHAT_DB_PASSWORD']}@127.0.0.1:{env['CHAT_PG_PORT']}/restored?sslmode=disable",
-                    CHAT_VALKEY_URL=f"redis://:{credentials['CHAT_KV_PASSWORD']}@127.0.0.1:{env['CHAT_KV_PORT']}/1")
-        with contextlib.ExitStack() as stack:
-            endpoint, _ = start(work,copy,["docker","run","--rm","--network=host","-e","CHAT_LISTEN",
-                                           "-e","CHAT_DATABASE_URL","-e","CHAT_VALKEY_URL",image], stack)
-            recovered = Device(work,env,chat,endpoint,"backup-river",user.password)
-            recovered("recover","River")
+        credentials = dict(line.split("=", 1) for line in env_file.read_text().splitlines()
+                           if line.startswith("CHAT_"))
+        with restored_relay(work, project, env, credentials) as endpoint:
+            recovered = Device(work, env, chat, endpoint, "backup-river", user.password)
+            recovered("recover", "River")
             history = recovered("history", room)
             assert history.endswith("Remember this") and "[file] note.txt" in history
             recovered("download", room, history.split("\t")[0], work / "backup-copy")
             assert (work / "backup-copy").read_bytes() == original.read_bytes()
-        print("PASS  pg_dump, pg_restore and full client recovery from the restored copy",flush=True)
+        print("PASS  pg_dump, pg_restore and client recovery through a DSN-only relay", flush=True)
         compose("down", "--timeout", "5")
         compose("up", "--wait", "--wait-timeout", "75", "--pull", "never")
         ready(url)

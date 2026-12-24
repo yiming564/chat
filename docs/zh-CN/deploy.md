@@ -8,12 +8,39 @@
 
 ## Docker Compose
 
-[Compose 配置](../../compose.yaml)使用 Linux 主机网络。PostgreSQL、Valkey 和服务端均仅绑定 `127.0.0.1`，不发布容器端口。请使用 Docker Engine 25+ 和新版 Compose，以支持[健康检查的启动间隔](https://docs.docker.com/reference/dockerfile/#healthcheck)。
+[Compose 配置](../../compose.yaml)使用 Linux 主机网络。内置服务仅绑定 `127.0.0.1`，不发布容器端口。请使用 Docker Engine 25+ 和新版 Compose，以支持[多文件引入](https://docs.docker.com/reference/compose-file/include/)和[健康检查的启动间隔](https://docs.docker.com/reference/dockerfile/#healthcheck)。部署时请保留仓库里的 [Compose 配置目录](../../deploy/compose/)。
 
-在仓库根目录执行以下命令，需要 OpenSSL。初始化脚本生成三个独立随机密码，将它们写入权限为 `0600` 的 `.env` 文件。不会覆盖已有文件。请另行妥善备份。在创建账号前请配置[注册与邮件](#注册与邮件)。
+首次部署时，在仓库根目录执行以下命令。初始化脚本用 OpenSSL 生成三个独立随机密码，写入权限为 `0600` 的 `.env` 文件。脚本不会覆盖已有文件。请另行妥善备份。
 
 ```sh
 sh deploy/init-env.sh
+```
+
+### 使用宿主机服务
+
+如果 PostgreSQL 在宿主机上，Valkey 仍用容器，只需在 `.env` 中设置下面的第一行，保留生成的 `CHAT_KV_PASSWORD`。如果只有 Valkey 在宿主机上，只设置第二行。同时设置两行时，Compose 只启动 `chatd`，可以跳过生成密码的步骤。
+
+```dotenv
+CHAT_DATABASE_URL='postgres://chat:REPLACE_PASSWORD@127.0.0.1:5432/chat?sslmode=disable'
+CHAT_VALKEY_URL='redis://:REPLACE_PASSWORD@127.0.0.1:6379/0'
+```
+
+请替换示例中的凭据、端口和数据库名，对凭据中的特殊字符进行百分号编码。先启动宿主机服务。为 PostgreSQL 18+ 准备由非超级用户拥有的专用数据库，`chatd` 会在启动时建表。Valkey 9 应启用认证并使用数字回环地址。连接回环以外的 PostgreSQL 时，`chatd` 要求使用 `sslmode=verify-full`。
+
+每个非空 URL 都优先于对应的容器配置，包括已生成的密码。URL 留空或未设置时，Compose 启动对应的内置服务并等待其健康检查通过。使用 `docker compose config --services` 查看服务列表，避免打印凭据。
+
+**切换已有部署**时，修改 DSN 不会迁移数据。请按顺序操作。
+
+1. 如需迁移 PostgreSQL，先用 `docker compose stop chatd` 停止写入，趁数据库仍在运行时[备份 PostgreSQL](#备份与升级)。
+2. 在原配置下运行 `docker compose down` 停掉旧容器，保留原数据卷。更换 Valkey 会重置临时会话和尚未使用的验证码。
+3. 如需迁移 PostgreSQL，将备份恢复到空的目标数据库。随后更新 `.env`，启动服务端，并验证已有账号能读取历史。
+
+### 启动服务端
+
+在创建账号前请配置[注册与邮件](#注册与邮件)。
+
+```sh
+docker compose config --services
 docker compose up -d --wait
 docker compose exec chatd chatd health
 docker compose ps
@@ -26,16 +53,18 @@ export CHATD_IMAGE=chatd:local
 docker build -t "$CHATD_IMAGE" .
 ```
 
-该设置仅对当前 shell 生效。在 `.env` 中写入 `CHATD_IMAGE=chatd:local` 可长期使用本地镜像。镜像以 UID 65532 运行。Compose 中的服务端使用只读文件系统，移除全部 Linux capabilities。[PostgreSQL 初始化脚本](../../deploy/init-postgres.sh)会单独创建名为 `chat` 的数据库所有者。在 `.env` 里改密码不会自动更新已有数据库的凭据。
+该设置仅对当前 shell 生效。在 `.env` 中写入 `CHATD_IMAGE=chatd:local` 可长期使用本地镜像。镜像以 UID 65532 运行。Compose 中的服务端使用只读文件系统，移除全部 Linux capabilities。内置 PostgreSQL 的[初始化脚本](../../deploy/init-postgres.sh)会单独创建名为 `chat` 的数据库所有者。在 `.env` 里改密码不会自动更新已有数据库的凭据。
 
 | Compose 设置 | 默认值 | 用途 |
 | --- | --- | --- |
 | `CHAT_PORT` | `7878` | HTTP 和 WebSocket 监听端口 |
-| `CHAT_PG_PORT` | `55432` | PostgreSQL 主机端口 |
-| `CHAT_KV_PORT` | `56379` | Valkey 主机端口 |
-| `CHAT_PG_ADMIN_PASSWORD` | 自动生成 | PostgreSQL 初始化管理员 |
-| `CHAT_DB_PASSWORD` | 自动生成 | 服务端专用数据库角色 |
-| `CHAT_KV_PASSWORD` | 自动生成 | Valkey 身份认证 |
+| `CHAT_DATABASE_URL` | 未设置 | 传给 `chatd` 的 PostgreSQL DSN |
+| `CHAT_VALKEY_URL` | 未设置 | 传给 `chatd` 的 Valkey DSN |
+| `CHAT_PG_PORT` | `55432` | 内置 PostgreSQL 端口 |
+| `CHAT_KV_PORT` | `56379` | 内置 Valkey 端口 |
+| `CHAT_PG_ADMIN_PASSWORD` | 自动生成 | 内置 PostgreSQL 初始化管理员 |
+| `CHAT_DB_PASSWORD` | 自动生成 | 内置 PostgreSQL 服务端专用角色 |
+| `CHAT_KV_PASSWORD` | 自动生成 | 内置 Valkey 身份认证 |
 
 请选择互不重复且未占用的主机端口。更改 `CHAT_PORT` 后要同步修改反向代理。用 `docker compose logs --tail 100 chatd` 查看日志，`docker compose down` 停止服务。要保留账号和历史时，**不要加 `--volumes`**。
 
@@ -126,10 +155,20 @@ openssl s_client -connect chat.example.org:443 -servername chat.example.org \
 
 使用 PostgreSQL 标准工具备份**整个数据库**。即使消息已经加密，备份仍包含注册邮箱、用户名、路由数据、公钥记录和密码验证材料，需要严格保护。另行保管服务器及反向代理的密钥。Valkey 重启不会丢失已提交的消息，客户端会自动重新认证。未完成的邮箱验证和注册凭据需要重新申请。备份时应包含附件表，并为 PostgreSQL WAL 预留空间。
 
+使用内置 PostgreSQL 时，在仓库根目录执行以下命令。
+
 ```sh
 umask 077
 docker compose exec -T postgres pg_dump -U chat_admin -Fc chat > "$HOME/chat.dump"
 docker compose exec -T postgres pg_restore --list < "$HOME/chat.dump"
+```
+
+使用宿主机 PostgreSQL 时，通过宿主机上的工具备份，按 DSN 调整连接参数。根据提示输入密码，或使用 PostgreSQL 密码文件。
+
+```sh
+umask 077
+pg_dump -h 127.0.0.1 -p 5432 -U chat -Fc chat > "$HOME/chat.dump"
+pg_restore --list < "$HOME/chat.dump"
 ```
 
 数据库转储应保存在工作目录之外。在隔离的空数据库中测试恢复，使用相同角色名称。较早的数据库快照可能与客户端已验证的后续签名历史冲突。不要回滚活跃客户端配置来重用旧棘轮。升级前阅读[更新日志](../../CHANGELOG.zh-CN.md)。1.0 前接口和存储格式可能不兼容。保留原件，使用新目录测试后再迁移数据。

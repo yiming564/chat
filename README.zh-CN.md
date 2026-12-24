@@ -37,6 +37,8 @@
 
 在私有 Linux 开发机上准备 Docker Engine 25+、新版 Compose、OpenSSL、Python 3、Rust 和 C 工具链。从新检出的仓库根目录开始。示例中的所有服务均监听回环地址，测试验证码只在本地显示，不会向互联网发送邮件。
 
+示例默认用容器运行 PostgreSQL 和 Valkey。如需连接[宿主机服务](docs/zh-CN/deploy.md#使用宿主机服务)，请在启动 Compose 前在 `.env` 中设置 `CHAT_DATABASE_URL`、`CHAT_VALKEY_URL` 中的一项或两项。
+
 ### 1. 启动服务端和测试收件箱
 
 ```sh

@@ -33,6 +33,8 @@ python3 tests/integration.py --image chatd:local --deployment
 
 `--native` 使用本机已有的 PostgreSQL 和 Valkey。`--tls` 使用本地支持混合 TLS 的 NGINX。部署测试需要本机已有 PostgreSQL 18 Alpine 和 Valkey 9 Alpine 镜像，前面的联调命令会按需下载。执行 `cargo build --workspace --release --locked` 后，可用 `--bin-dir target/release` 选择优化构建。
 
+[Compose 测试](../../tests/deploy.py)会启动内置服务，检查分别配置[宿主机 DSN](deploy.md#使用宿主机服务) 后的服务列表和依赖关系，再用只运行 `chatd` 的第二个 Compose 项目验证备份恢复。两个项目共用临时服务实例，分别使用独立的 PostgreSQL 数据库和 Valkey 库号。
+
 使用 `--actions` 检查回复可见性、撤回与本机登出，使用 `--interactions` 检查手势和预览。使用 `--onboarding`、`--terminal-only`、`--server-only` 或 `--files` 缩小[联调套件](../../tests/integration.py)的范围。终端测试使用真实二进制和伪终端，协商图形能力，检查 Kitty 像素与占位、iTerm2 和 Sixel 序列以及 Unicode 降级。SMTP 邮件投递至临时回环收件箱。结果和限制见[验证记录](plans/terminal.md#验证)。
 
 以下额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。使用 0.2 或 0.3 程序时，测试会建立索引并重新打开已有账号目录，读取旧图片并与旧客户端交换消息。

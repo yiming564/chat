@@ -1,0 +1,4 @@
+services:
+  chatd:
+    environment:
+      CHAT_DATABASE_URL: ${CHAT_DATABASE_URL}

@@ -1,0 +1,29 @@
+services:
+  valkey:
+    image: valkey/valkey:9-alpine
+    user: valkey
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    environment:
+      VALKEYCLI_AUTH: ${CHAT_KV_PASSWORD:?Run sh deploy/init-env.sh}
+      KV_PORT: ${CHAT_KV_PORT:-56379}
+    command:
+      - sh
+      - -ec
+      - |
+        printf 'requirepass "%s"\n' "$$VALKEYCLI_AUTH" |
+          valkey-server - --bind 127.0.0.1 --port "$$KV_PORT" --save "" --appendonly no
+    tmpfs:
+      - /data:rw,nosuid,nodev,noexec
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -h 127.0.0.1 -p $$KV_PORT ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  chatd:
+    environment:
+      CHAT_VALKEY_URL: redis://:${CHAT_KV_PASSWORD}@127.0.0.1:${CHAT_KV_PORT:-56379}/0
+    depends_on:
+      valkey:
+        condition: service_healthy

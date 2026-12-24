@@ -8,12 +8,39 @@ Use one Linux host, one public origin and a single `chatd` process. PostgreSQL 1
 
 ## Docker Compose
 
-The [Compose file](../compose.yaml) uses Linux host networking. PostgreSQL, Valkey and the relay bind only to `127.0.0.1`. There are no published container ports. Use Docker Engine 25+ with current Compose for [health check start intervals](https://docs.docker.com/reference/dockerfile/#healthcheck).
+The [Compose file](../compose.yaml) uses Linux host networking. The bundled services bind to `127.0.0.1` without publishing ports. Use Docker Engine 25+ with current Compose for [multi-file includes](https://docs.docker.com/reference/compose-file/include/) and [health check start intervals](https://docs.docker.com/reference/dockerfile/#healthcheck). Keep the [Compose fragments](../deploy/compose/) with the checkout.
 
-Run from a checkout with OpenSSL available. The setup script generates three independent random passwords in `.env` with mode `0600`. It refuses to replace an existing file. Back this file up privately. Configure [registration and email](#registration-and-email) before creating accounts.
+On first setup, run the following command from the repository root. It uses OpenSSL to generate three independent passwords in a new `.env` with mode `0600`. It refuses to replace an existing file. Keep a private backup.
 
 ```sh
 sh deploy/init-env.sh
+```
+
+### Use host services
+
+For PostgreSQL on the host and Valkey in Compose, set just the first line in `.env` and keep the generated `CHAT_KV_PASSWORD`. For host Valkey alone, set just the second line. With both URLs, Compose runs only `chatd` and you can skip password generation entirely.
+
+```dotenv
+CHAT_DATABASE_URL='postgres://chat:REPLACE_PASSWORD@127.0.0.1:5432/chat?sslmode=disable'
+CHAT_VALKEY_URL='redis://:REPLACE_PASSWORD@127.0.0.1:6379/0'
+```
+
+Replace the example credentials, ports and database names. Percent-encode special characters in credentials. Start the host services first. Use a dedicated PostgreSQL 18+ database owned by a non-superuser role. The relay creates its tables on startup. Use an authenticated Valkey 9 instance on numeric loopback. For PostgreSQL outside loopback, `chatd` requires `sslmode=verify-full`.
+
+Each nonempty URL takes precedence over that service's container settings, including generated passwords. An empty or unset URL selects the bundled service with its health check. Check the service list with `docker compose config --services` to avoid printing credentials.
+
+**Switching an existing deployment** does not move data. Follow these steps in order.
+
+1. If moving PostgreSQL, stop writes with `docker compose stop chatd` and [back up PostgreSQL](#backups-and-upgrades) while the database is still running.
+2. Run `docker compose down` with the old settings so the old containers stop. Keep the original volume. Switching Valkey resets temporary sessions and outstanding verification codes.
+3. If moving PostgreSQL, restore the backup into an empty target database. Update `.env` and start the relay. Verify that an existing account can read its history.
+
+### Start the relay
+
+Configure [registration and email](#registration-and-email) before creating accounts.
+
+```sh
+docker compose config --services
 docker compose up -d --wait
 docker compose exec chatd chatd health
 docker compose ps
@@ -26,16 +53,18 @@ export CHATD_IMAGE=chatd:local
 docker build -t "$CHATD_IMAGE" .
 ```
 
-The local image selection applies to the current shell. Put `CHATD_IMAGE=chatd:local` in `.env` to persist it. The image runs as UID 65532. The Compose service uses a read-only filesystem and drops all Linux capabilities. The [PostgreSQL initialization script](../deploy/init-postgres.sh) creates a separate database owner called `chat`. Changing a password in `.env` does not rotate an existing database credential.
+The local image selection applies to the current shell. Put `CHATD_IMAGE=chatd:local` in `.env` to persist it. The image runs as UID 65532. The Compose service uses a read-only filesystem and drops all Linux capabilities. For bundled PostgreSQL, the [initialization script](../deploy/init-postgres.sh) creates a separate database owner called `chat`. Changing a password in `.env` does not rotate an existing database credential.
 
 | Compose setting | Default | Purpose |
 | --- | --- | --- |
 | `CHAT_PORT` | `7878` | HTTP and WebSocket listener |
-| `CHAT_PG_PORT` | `55432` | PostgreSQL host port |
-| `CHAT_KV_PORT` | `56379` | Valkey host port |
-| `CHAT_PG_ADMIN_PASSWORD` | Generated | PostgreSQL bootstrap administrator |
-| `CHAT_DB_PASSWORD` | Generated | Dedicated relay database role |
-| `CHAT_KV_PASSWORD` | Generated | Valkey authentication |
+| `CHAT_DATABASE_URL` | Unset | PostgreSQL DSN supplied to `chatd` |
+| `CHAT_VALKEY_URL` | Unset | Valkey DSN supplied to `chatd` |
+| `CHAT_PG_PORT` | `55432` | Bundled PostgreSQL port |
+| `CHAT_KV_PORT` | `56379` | Bundled Valkey port |
+| `CHAT_PG_ADMIN_PASSWORD` | Generated | Bundled PostgreSQL bootstrap administrator |
+| `CHAT_DB_PASSWORD` | Generated | Bundled PostgreSQL relay role |
+| `CHAT_KV_PASSWORD` | Generated | Bundled Valkey authentication |
 
 Use distinct, free ports on the host. If you change `CHAT_PORT`, update the reverse proxy. Check logs with `docker compose logs --tail 100 chatd`. Stop with `docker compose down`. **Do not add `--volumes`** if you want to retain accounts and history.
 
@@ -126,10 +155,20 @@ Check `GET /healthz` for HTTP 200 with a CBOR string `chat-v1`. Forward `POST /v
 
 Back up the **whole database** using normal PostgreSQL tools. Keep the backups private even though they hold encrypted envelopes. They also contain registration email addresses, usernames, routing data, public records and password verification material. Protect the keys to your server and the reverse proxy separately. Valkey can restart without losing committed messages. Clients reauthenticate automatically. Pending email verifications and registration tickets must be restarted. Include attachment tables in every backup and reserve space for PostgreSQL WAL.
 
+For the bundled PostgreSQL service, run the following from the checkout.
+
 ```sh
 umask 077
 docker compose exec -T postgres pg_dump -U chat_admin -Fc chat > "$HOME/chat.dump"
 docker compose exec -T postgres pg_restore --list < "$HOME/chat.dump"
+```
+
+For host PostgreSQL, use the host's tools with the connection settings from your DSN. Enter the password at the prompt or use a PostgreSQL password file.
+
+```sh
+umask 077
+pg_dump -h 127.0.0.1 -p 5432 -U chat -Fc chat > "$HOME/chat.dump"
+pg_restore --list < "$HOME/chat.dump"
 ```
 
 Keep dumps outside the working tree. Test restoration into an isolated, empty database with the same role names. An old database snapshot can conflict with later local signed histories. Never roll back a live client profile to reuse old ratchets. Before upgrading, read the [changelog](../CHANGELOG.md). Interfaces and stored formats can change without compatibility before 1.0. Preserve originals and test with new directories before migrating any real data.
