@@ -124,7 +124,7 @@ def start(work, env, server, stack):
             with urllib.request.urlopen(url + "/healthz", timeout=2) as response:
                 assert response.headers.get_content_type() == "application/cbor"
                 assert response.read() == b"\x67chat-v1"
-                return url
+                return url, p
         except OSError:
             time.sleep(0.1)
     raise AssertionError("server did not become ready")
@@ -165,6 +165,9 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--server-only", action="store_true")
+    parser.add_argument("--tls", action="store_true", help="Also run a local hybrid TLS reverse proxy")
+    parser.add_argument("--nginx-image", help="Run the TLS checks with this NGINX image")
+    parser.add_argument("--deployment", action="store_true", help="Check systemd and a disposable Compose project")
     parser.add_argument("--native", action="store_true", help="Use locally installed PostgreSQL and Valkey")
     args = parser.parse_args()
     server = [args.bin_dir / "chatd"]
@@ -173,13 +176,28 @@ def main():
                   "-e", "CHAT_LISTEN", "-e", "CHAT_VALKEY_URL", args.image]
     with tempfile.TemporaryDirectory(prefix="chat-test.") as root:
         work = Path(root)
+        if args.deployment:
+            from deploy import compose_check, verify_unit
+            verify_unit(work, args.bin_dir / "chatd")
+            compose_check(work, args.image or "chatd:local", args.bin_dir / "chat")
+            return
         with services(work, args.native) as env, contextlib.ExitStack() as stack:
             run([*server, "migrate"], env=env)
-            url = start(work, env, server, stack)
+            url, relay = start(work, env, server, stack)
+
+            def restart():
+                nonlocal relay
+                relay.terminate()
+                relay.wait(10)
+                _, relay = start(work, env, server, stack)
+
             server_checks(env, server, url)
             if not args.server_only:
                 from scenarios import exercise
-                exercise(work, env, server, args.bin_dir / "chat", url, stack)
+                exercise(work, env, server, args.bin_dir / "chat", url, restart)
+            if args.tls or args.nginx_image:
+                from https import secure_checks
+                secure_checks(work, env, server, args.bin_dir / "chat", args.nginx_image)
 
 
 if __name__ == "__main__":

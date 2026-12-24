@@ -51,7 +51,7 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Repository inventory and Git status | Documentation scaffold only. Local baseline recorded as `1287818`. |
 | Tool inventory | Rust 1.100.1, PostgreSQL 18.7, Valkey 9.2.2, Docker 29.10.2 and OpenSSL 4.1.1 are available. |
 | Library research | Checked libcrux-kem 0.0.12 for X-Wing, AWS-LC for both signatures, rustls for hybrid TLS, SQLx, redis-rs, minicbor and Ratatui. No new system utilities installed. |
-| Reverse proxy feasibility | Temporary NGINX 1.31.11 on loopback passed `nginx -t`. OpenSSL 4.1.1 verified a local ML-DSA-65 certificate, negotiated TLS 1.3, AES-256-GCM and X25519MLKEM768 and received HTTP 204. Rust client verification is pending. |
+| Reverse proxy feasibility | Temporary NGINX 1.31.11 on loopback passed `nginx -t`. OpenSSL 4.1.1 verified a local ML-DSA-65 certificate, negotiated TLS 1.3, AES-256-GCM and X25519MLKEM768 and received HTTP 204. The Rust client was subsequently tested with a conventional CA and hybrid key exchange. |
 | Documentation links | Local link and anchor scan passed across 14 Markdown files. |
 | Signature cost review | Retain 64-byte Ed25519 and 3,309-byte ML-DSA-65 signatures for immediate sender authentication. Measure total wire sizes during implementation. |
 | `cargo test -p chat-protocol --locked --offline -- --nocapture` | 10 tests passed, including 3,999 distribution proofs and 100 live and restored messages. A 5-byte text uses a 3,528-byte signed packet before HTTP framing or initial distribution. |
@@ -63,7 +63,10 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Headless terminal verification | Passed in a Linux pseudo-terminal. Confirmed default TUI entry, real WebSocket updates, sending, modal navigation, device lock and terminal restoration. Ratatui rendering tests cover Unicode, narrow sizes, draft separation and history scrolling. |
 | `cargo test -p chat-protocol --test capacity -- --nocapture` | Passed with 2,000 account wraps and 1,999 live X-Wing controls across 32 requests. All recipients decrypted a common message. Initial staging used 10,683,098 CBOR bytes, the largest stage 342,102 bytes. A later 1 MiB text POST used 1,052,109 bytes. |
 | Workspace verification | Formatting, strict Clippy, locked build and 18 Rust tests passed. |
+| `python3 tests/integration.py --image chatd:local --tls` | Passed with a locally built image and NGINX. Included nine devices, recovery of unread history, signed fallback rotation, authenticated password changes across devices, lost-response retries, malformed delivery, stale roster rejection, restart and live reconnect. |
+| TLS fixture | Both native NGINX and `nginx:stable-trixie` passed HTTP and WebSocket tests using the deployment configuration. Confirmed TLS 1.3, X25519MLKEM768 and AES-256-GCM in server logs, rejection of a missing CA and a classical-only proxy, and 1 MiB transmission. |
+| `python3 tests/integration.py --deployment` | Passed with Compose and `systemd-analyze verify` against a staged installation. Confirmed UID 65532, activation and history recovery after recreating the stack. The local PID 1 is not systemd. No host unit was installed or started. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next test retry paths, large distributions, network recovery and deployment. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. The user approved 0.1.0 for the first release after verification.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next verify the publishing workflow and the two language editions. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. The user approved 0.1.0 for the first release after verification.

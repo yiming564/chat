@@ -75,8 +75,8 @@ def terminal_check(owner, peer, room, restart=None):
         term.until("AsyncIncoming", 8)
         if restart:
             restart()
-            peer("send", room, "AfterRestart")
-            term.until("AfterRestart")
+            peer("send", room, "ZetaRestart")
+            term.until("ZetaRestart")
         term.type("/me\r")
         term.until("fingerprint")
         term.quit()

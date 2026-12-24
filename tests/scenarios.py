@@ -30,7 +30,7 @@ class Device:
             raise AssertionError(f"{self.directory.name}: {args[0]} failed\n{e}") from e
 
 
-def exercise(work, env, server, chat, url, stack):
+def exercise(work, env, server, chat, url, restart):
     def new(name, *args, **kwargs):
         return Device(work, env, chat, url, name, *args, **kwargs)
 
@@ -134,11 +134,18 @@ def exercise(work, env, server, chat, url, stack):
     assert "After revocation" not in linked("history", room, "--offline")
     print("PASS  device approval, encrypted archive transfer, concurrent send and revocation", flush=True)
 
+    other = new("other", a.password)
+    a("approve", other("link", "Alice"))
+    other("sync")
     updated = secret(work / "updated.pass")
     a("password", "--new-password-file", updated, password=b.password, success=False)
     a("password", "--new-password-file", updated)
     old, a.password = a.password, updated
     a("sync", password=old, success=False)
+    other("sync", success=False)
+    other("sync", password=updated)
+    assert marker in other("history", room, "--offline", password=updated)
+    other("sync", success=False)
     assert marker in a("history", room, "--offline")
     replacement = new("replacement", updated)
     replacement("recover", "Alice", password=old, success=False)
@@ -164,4 +171,8 @@ def exercise(work, env, server, chat, url, stack):
     print("PASS  1 MiB UTF-8 boundary, PostgreSQL ciphertext and encrypted client files", flush=True)
 
     from terminal import terminal_check
-    terminal_check(replacement, b, room)
+    terminal_check(replacement, b, room, restart)
+
+    from delivery import delivery_checks, many_devices
+    delivery_checks(work, env, server, chat, b)
+    many_devices(work, env, server, chat, url, b)

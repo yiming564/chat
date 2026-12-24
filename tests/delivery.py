@@ -1,0 +1,130 @@
+"""Check retries and transaction boundaries against a disposable relay."""
+import contextlib
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+
+from integration import run, sql
+from scenarios import Device, secret
+
+
+@contextlib.contextmanager
+def link(env):
+    # Test transport only. Pass CBOR through untouched except for the explicitly
+    # scheduled delivery fault. Keep no record of authentication traffic.
+    class Control:
+        lose_receipt = False
+        corrupt_pull = False
+        redirect = False
+        before_post = None
+        posts = []
+
+    control = Control()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if control.redirect:
+                self.send_response(307)
+                self.send_header("Location", "http://" + env["CHAT_LISTEN"] + self.path)
+                self.end_headers()
+                return
+            post = body.startswith(b"\x82\x14")
+            if post:
+                control.posts.append(body)
+                if control.before_post:
+                    run_first, control.before_post = control.before_post, None
+                    run_first()
+            with contextlib.closing(http.client.HTTPConnection(env["CHAT_LISTEN"], timeout=30)) as conn:
+                conn.request("POST", self.path, body, headers={
+                    h: self.headers[h] for h in ["Content-Type", "Authorization"] if h in self.headers
+                })
+                response = conn.getresponse()
+                data = response.read()
+                if post and control.lose_receipt and response.status == 200:
+                    control.lose_receipt = False
+                    self.close_connection = True
+                    return
+                if control.corrupt_pull and body.startswith(b"\x82\x15") and len(data) > 10:
+                    control.corrupt_pull = False
+                    data = data[:-1] + bytes([data[-1] ^ 1])
+                self.send_response(response.status)
+                self.send_header("Content-Type", response.getheader("Content-Type"))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as proxy:
+        runner = threading.Thread(target=proxy.serve_forever, daemon=True)
+        runner.start()
+        try:
+            yield f"http://127.0.0.1:{proxy.server_port}", control
+        finally:
+            proxy.shutdown()
+            runner.join()
+
+
+def delivery_checks(work, env, server, chat, owner):
+    with link(env) as (url, control):
+        user = "Riley"
+        code = secret(work / "riley.code", run([*server, "register", user], env=env))
+        writer = Device(work, env, chat, url, "riley")
+        writer("activate", user, "--code-file", code)
+        control.redirect = True
+        writer("sync", success=False)
+        control.redirect = False
+        group = owner("group", "Delivery")
+        owner("invite", group, user)
+        writer("accept", group)
+        control.lose_receipt = True
+        writer("send", group, "Unique comment", success=False)
+        assert not control.lose_receipt
+        assert "1 new messages" in writer("sync")
+        assert len(control.posts) == 2 and control.posts[0] == control.posts[1]
+        assert owner("history", group).count("Unique comment") == 1
+        assert sql(env, f"SELECT count(*) FROM messages WHERE room='{group}'") == "1"
+        owner("send", group, "Retry this delivery")
+        control.corrupt_pull = True
+        writer("sync", success=False)
+        assert not control.corrupt_pull
+        assert "Retry this delivery" not in writer("history", group, "--offline")
+        assert writer("history", group).endswith("Retry this delivery")
+
+        owner("rename", group, "New epoch")
+        control.before_post = lambda: owner("remove", group, user)
+        writer("send", group, "Stale membership", success=False)
+        assert control.before_post is None
+        writer("sync")
+        assert "Stale membership" not in owner("history", group)
+        owner("invite", group, user)
+        writer("accept", group)
+        writer("send", group, "New membership")
+        assert owner("history", group).endswith("New membership")
+    print("PASS  redirects, lost acknowledgement, identical retry, corrupt delivery and stale roster", flush=True)
+
+
+def many_devices(work, env, server, chat, url, sender):
+    code = secret(work / "fleet.code", run([*server, "register", "Fleet"], env=env))
+    primary = Device(work, env, chat, url, "fleet")
+    primary("activate", "Fleet", "--code-file", code)
+    for n in range(8):
+        last = Device(work, env, chat, url, f"linked{n}", primary.password)
+        primary("approve", last("link", "Fleet", "--device-name", f"Device {n}"))
+    assert len(primary("devices").splitlines()) == 9
+    room = sender("dm", "Fleet", "While offline")
+    primary("accept", room)
+    assert sql(env, "SELECT count(*) FROM devices WHERE fallback_used AND active") == "8"
+    assert last("history", room).endswith("While offline")
+    assert sql(env, "SELECT count(*) FROM devices WHERE fallback_used AND active") == "7"
+    last("send", room, "Ninth device")
+    assert sender("history", room).endswith("Ninth device")
+    sender("send", room, "Before losing devices")
+    recovery = Device(work, env, chat, url, "recovered-fleet", primary.password)
+    recovery("recover", "Fleet")
+    assert recovery("history", room).endswith("Before losing devices")
+    assert len(recovery("devices").splitlines()) == 1
+    last("sync", success=False)
+    print("PASS  nine devices, signed fallback, replenishment and unread history after losing every device", flush=True)

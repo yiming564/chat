@@ -12,6 +12,8 @@
 - A shared Rust client and scriptable `chat` commands for activation, account password changes, device linking and recovery, fingerprint verification, private requests, group management and encrypted messaging.
 - A Ratatui interface with room drafts, scrollable history, unread counts, group commands, identity checks and WebSocket hints for live updates.
 - A 2,000-account distribution test with separate hybrid prekeys and archive keys for each recipient.
+- A non-root Docker image, a Linux Compose stack, a hardened systemd service and an NGINX example for hybrid HTTPS and WSS.
+- Deployment, reconnect and failure tests, including lost acknowledgements, stale membership and recovery after all devices go offline.
 
 ### Changed
 
