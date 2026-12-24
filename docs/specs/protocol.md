@@ -20,6 +20,8 @@ Use a single versioned CBOR object per HTTP body. Assign stable numeric position
 
 ## Sending
 
+Group invitations do not confer membership. Validate the authorized actor of each signed room change against the prior room revision, including a recipient's own signature on acceptance. Historical access follows the recipients of a committed message. Joining or rejoining must never retroactively grant access to old periods.
+
 1. Synchronize and verify the current signed room record, the exact member identities and their signed device records. Pin identity fingerprints and reject replacements or incompatible account histories.
 2. Start a sending period with a random chain secret, a separate hybrid sender signing key pair and a random archive key. Bind the period to the room revision, the member accounts' device revisions, the sender and the period identifier.
 3. Distribute the sender chain to every other active device, including the sender's own linked devices. Use a pairwise KEM Double Ratchet control per device. Seal the archive key independently to each member account. Authenticate the distribution with the sender device's signatures.

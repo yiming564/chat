@@ -49,7 +49,7 @@ These details are open for review before implementation.
 | Repository inventory and Git status | Documentation scaffold only. Local baseline recorded as `1287818`. |
 | Tool inventory | Rust 1.100.1, PostgreSQL 18.7, Valkey 9.2.2, Docker 29.10.2 and OpenSSL 4.1.1 are available. |
 | Library research | Checked libcrux-kem 0.0.12 for X-Wing, AWS-LC for both signatures, rustls for hybrid TLS, SQLx, redis-rs, minicbor and Ratatui. No new system utilities installed. |
-| Reverse proxy prerequisites | NGINX 1.31.11 is installed. OpenSSL advertises X25519MLKEM768. Live handshake verification is pending. |
+| Reverse proxy feasibility | Temporary NGINX 1.31.11 on loopback passed `nginx -t`. OpenSSL 4.1.1 verified a local ML-DSA-65 certificate, negotiated TLS 1.3, AES-256-GCM and X25519MLKEM768 and received HTTP 204. Rust client verification is pending. |
 
 ## Handoff
 
