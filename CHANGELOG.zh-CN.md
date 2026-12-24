@@ -4,6 +4,8 @@
 
 ## 尚未发布
 
+## 0.4.1 - 2026-12-24
+
 ### 新增
 
 - Docker Compose 可分别设置 `CHAT_DATABASE_URL` 和 `CHAT_VALKEY_URL`，直接连接已有服务并跳过对应容器。原有默认配置和 PostgreSQL 数据卷保持不变。修改 DSN 不会迁移数据。

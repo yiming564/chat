@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-24
+
 ### Added
 
 - Docker Compose accepts `CHAT_DATABASE_URL` and `CHAT_VALKEY_URL` independently. Each supplied DSN replaces its bundled service. Existing deployments keep the same defaults and PostgreSQL volume. Changing a DSN does not transfer data.
