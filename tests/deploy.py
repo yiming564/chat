@@ -3,6 +3,8 @@ import contextlib
 import os
 from pathlib import Path
 import secrets
+import select
+import sys
 import shutil
 import subprocess
 import time
@@ -37,14 +39,47 @@ def ready(url):
     raise AssertionError("Compose stack never became ready")
 
 
-def compose_check(work, image, chat, smtp):
+def register_with_demo_inbox(device, smtp_port):
+    """Follow the README path through the real test-inbox executable and TUI."""
+    from terminal import Terminal
+
+    def line(mail):
+        assert select.select([mail.stdout], [], [], 15)[0], "inbox timed out"
+        return mail.stdout.readline().decode().strip()
+
+    mail = subprocess.Popen([sys.executable, "tests/smtp_fixture.py", "--demo", smtp_port],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    try:
+        assert "Test inbox" in line(mail)
+        with contextlib.closing(Terminal(device, prompt=True)) as term:
+            term.click("Register")
+            term.until("Invitation code")
+            term.type("river@example.test\r\r")
+            term.until("Verification code")
+            address, code = line(mail).split()
+            assert address == "river@example.test" and code.isdigit() and len(code) == 6
+            term.type(code + "\r")
+            term.until("Create identity")
+            password = device.password.read_text().strip()
+            term.type(f"River\r\r\r{password}\r{password}\r")
+            term.until("live")
+            term.quit()
+        print("PASS  README loopback demo inbox and interactive registration", flush=True)
+    finally:
+        mail.terminate()
+        mail.wait(8)
+
+
+def compose_check(work, image, chat):
     project = "chat-test-" + secrets.token_hex(6)
     env_file = work / "compose.env"
     run(["sh", "deploy/init-env.sh", env_file])
     assert env_file.stat().st_mode & 0o777 == 0o600
     run(["sh", "deploy/init-env.sh", env_file], success=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CHAT_", "COMPOSE_"))}
-    env.update(smtp)
+    env.update(CHAT_REGISTRATION="open", CHAT_SMTP_HOST="127.0.0.1", CHAT_SMTP_PORT=str(port()),
+               CHAT_SMTP_SECURITY="plain", CHAT_SMTP_FROM="chat@example.test", LC_ALL="C.UTF-8",
+               CHAT_IMAGES="off")
     env.update(CHAT_PORT=str(port()), CHAT_PG_PORT=str(port()), CHAT_KV_PORT=str(port()),
                CHATD_IMAGE=image)
     url = f"http://127.0.0.1:{env['CHAT_PORT']}"
@@ -60,8 +95,11 @@ def compose_check(work, image, chat, smtp):
         ready(url)
         assert compose("exec", "-T", "chatd", "id", "-u") == "65532"
         user = Device(work, env, chat, url, "river")
-        user.register("River")
+        register_with_demo_inbox(user, env["CHAT_SMTP_PORT"])
         room = user("group", "Practice")
+        original = work / "note.txt"
+        original.write_bytes(b"the backup includes ciphertext chunks")
+        user("send-file", room, original)
         user("send", room, "Remember this")
 
         # Verify the documented backup commands, then run a second relay
@@ -81,7 +119,10 @@ def compose_check(work, image, chat, smtp):
                                            "-e","CHAT_DATABASE_URL","-e","CHAT_VALKEY_URL",image], stack)
             recovered = Device(work,env,chat,endpoint,"backup-river",user.password)
             recovered("recover","River")
-            assert recovered("history",room).endswith("Remember this")
+            history = recovered("history", room)
+            assert history.endswith("Remember this") and "[file] note.txt" in history
+            recovered("download", room, history.split("\t")[0], work / "backup-copy")
+            assert (work / "backup-copy").read_bytes() == original.read_bytes()
         print("PASS  pg_dump, pg_restore and full client recovery from the restored copy",flush=True)
         compose("down", "--timeout", "5")
         compose("up", "--wait", "--wait-timeout", "75", "--pull", "never")

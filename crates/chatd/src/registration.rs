@@ -87,9 +87,17 @@ impl Mailer {
 
     async fn send(&self, email: Address, code: &str) -> Result<()> {
         let message = Message::builder()
-            .from(self.from.clone()).to(Mailbox::new(None, email))
-            .subject("Verify your email for chat")
-            .body(format!("Your chat registration code is {code}.\n\nIt expires in 10 minutes. Do not share it.\nIf you did not request this email, you can ignore it.\n"))?;
+            .from(self.from.clone())
+            .to(Mailbox::new(None, email))
+            .subject("Verify your email for chat · 验证注册邮箱")
+            .header(lettre::message::header::ContentType::TEXT_PLAIN)
+            .body(format!(
+                "Your chat registration code is {code}.\n\
+                 It expires in 10 minutes. Do not share it.\n\
+                 If you did not request this email, you can ignore it.\n\n\
+                 你的 chat 注册验证码为 {code}，10 分钟内有效。请勿与他人分享。\n\
+                 若非本人操作，请忽略此邮件。\n"
+            ))?;
         tokio::time::timeout(Duration::from_secs(30), self.transport.send(message)).await??;
         Ok(())
     }

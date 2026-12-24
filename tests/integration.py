@@ -173,6 +173,7 @@ def server_checks(env, server, url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
+    parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service with the original v0.1.0 binaries")
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
@@ -199,11 +200,13 @@ def main():
         if args.deployment:
             from deploy import compose_check, verify_unit
             verify_unit(work, args.bin_dir / "chatd")
-            from smtp_fixture import inbox
-            with inbox(work) as smtp:
-                compose_check(work, args.image or "chatd:local", args.bin_dir / "chat", smtp)
+            compose_check(work, args.image or "chatd:local", args.bin_dir / "chat")
             return
         with services(work, args.native) as env, contextlib.ExitStack() as stack:
+            if args.upgrade_from:
+                from upgrade import check
+                check(work, env, args.upgrade_from, server, args.bin_dir / "chat")
+                return
             run([*server, "migrate"], env=env)
             if args.hosted_unit:
                 from deploy import hosted_unit

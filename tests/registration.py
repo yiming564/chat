@@ -1,10 +1,12 @@
 """Registration policy and per-server profile checks with a real local SMTP peer."""
 import contextlib
+from pathlib import Path
 import secrets
 import re
 
 from integration import port, run, sql, start
 from scenarios import Device, secret
+from terminal import Terminal
 
 
 def check_registration(work, env, server, chat, url):
@@ -32,7 +34,8 @@ def check_registration(work, env, server, chat, url):
     print("PASS  real SMTP delivery, invalid OTP, uniqueness, exact username and isolated local accounts", flush=True)
 
     with contextlib.ExitStack() as stack:
-        other = dict(env, CHAT_LISTEN=f"127.0.0.1:{port()}", CHAT_REGISTRATION="invite")
+        other = dict(env, CHAT_LISTEN=f"127.0.0.1:{port()}", CHAT_REGISTRATION="invite",
+                     CHAT_MAX_ATTACHMENT_MIB="1")
         private, _ = start(work, other, server, stack)
         guest = Device(work, other, chat, private, "invited")
         assert "requires" in guest.register("Missing", success=False)
@@ -56,4 +59,45 @@ def check_registration(work, env, server, chat, url):
         fresh("login", "Invited")
         assert len(guest("devices").splitlines()) == 2
         assert fresh("whoami").split()[-1] == guest("whoami").split()[-1]
-    print("PASS  invitation enforcement, expiry, rollback, single use and password-only device login", flush=True)
+        print("PASS  invitation enforcement, expiry, rollback, single use and password-only device login", flush=True)
+
+        # Make the user correct a taken username after using a valid email ticket.
+        # Neither the code nor the invitation should need to be provided again.
+        signup = Device(work, other, chat, private, "invited-terminal")
+        invitation = invite().read_text().strip()
+        password = signup.password.read_text().strip()
+        inbox = Path(env["CHAT_TEST_INBOX"]) / "invitedterminal.otp"
+        with contextlib.closing(Terminal(signup, prompt=True)) as term:
+            term.click("Register")
+            term.until("Invitation code")
+            term.type("invitedterminal@example.test\r\r")
+            term.until("invitation required")
+            assert not inbox.exists()
+            term.type(invitation)
+            term.click("Send code")
+            term.until("Verification code")
+            code = inbox.read_text().strip()
+            term.type(code + "\r")
+            term.until("Create identity")
+            term.type(f"Case\rSunny\rTablet\r{password}\r{password}\r")
+            term.until("username or email is already registered")
+            assert sql(env, "SELECT count(*) FROM registration_invites WHERE used_by IS NOT NULL") == "1"
+            term.type("\t\x15SunInvite")
+            term.click("Create account")
+            term.until("live")
+            assert all(s.encode() not in term.raw for s in [password, invitation])
+            term.quit()
+        assert sql(env, "SELECT count(*) FROM registration_invites WHERE used_by IS NOT NULL") == "2"
+        assert signup("whoami").startswith("@SunInvite\tSunny\n")
+        print("PASS  TUI invite gate and retry of a taken username with the original verification ticket", flush=True)
+
+        room = signup("group", "Limit")
+        attachment = work / "configured-limit.dat"
+        attachment.write_bytes(b"x" * 1024**2)
+        signup("send-file", room, attachment)
+        with attachment.open("ab") as f:
+            f.write(b"x")
+        signup("send-file", room, attachment, success=False)
+        assert sql(env, f"SELECT count(*) FROM uploads WHERE room='{room}'") == "1"
+        assert len(signup("history", room).splitlines()) == 1
+        print("PASS  configured 1 MiB attachment limit and refusal of an extra byte", flush=True)

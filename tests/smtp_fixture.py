@@ -28,9 +28,23 @@ class Capture(socketserver.StreamRequestHandler):
                 data = bytearray()
                 while (line := self.rfile.readline(4096)) and line != b".\r\n":
                     data += line
-                    assert len(data) < 32768
+                    if len(data) > 32768:
+                        self.wfile.write(b"552 Message too large\r\n")
+                        return
                 mail = message_from_bytes(bytes(data), policy=policy.default)
-                code = re.search(r"code is ([0-9]{6})\.", mail.get_content())[1]
+                found = re.search(r"code is ([0-9]{6})\.", mail.get_content() or "")
+                if not found:
+                    self.wfile.write(b"550 expected a chat registration email\r\n")
+                    return
+                code = found[1]
+                if f"注册验证码为 {code}" not in mail.get_content():
+                    self.wfile.write(b"550 missing matching Chinese code\r\n")
+                    return
+                if getattr(self.server, "demo", False):
+                    print(f"{destination.stem}@example.test   {code}", flush=True)
+                    self.wfile.write(b"250 Displayed locally\r\n")
+                    destination = None
+                    continue
                 tmp = destination.with_suffix(".tmp")
                 tmp.write_text(code)
                 tmp.chmod(0o600)
@@ -58,3 +72,17 @@ def inbox(work):
         finally:
             server.shutdown()
             thread.join()
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", type=int, required=True, metavar="PORT",
+                        help="Print test OTPs on this terminal. Only use on a private development host.")
+    args = parser.parse_args()
+    with socketserver.ThreadingTCPServer(("127.0.0.1", args.demo), Capture) as server:
+        server.inbox = Path(".")
+        server.demo = True
+        print(f"Test inbox on 127.0.0.1:{server.server_address[1]} · @example.test only · Ctrl+C to stop", flush=True)
+        with contextlib.suppress(KeyboardInterrupt):
+            server.serve_forever()

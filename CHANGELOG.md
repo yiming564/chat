@@ -7,7 +7,7 @@
 ### Added
 
 - The GNU Affero General Public License version 3 only, with license metadata for the workspace and container image.
-- Configurable open or invite-only email registration. Administrators issue short invitations with `chatd invite`.
+- Configurable open or invite-only email registration. Administrators issue short invitations with `chatd invite`. Verification emails include both English and Simplified Chinese.
 - Independent per-server, per-username profiles with `chat accounts`, `chat login` and `--account`.
 - End-to-end encrypted file and image messages, resumable 2 MiB uploads and verified downloads. The default attachment limit is 1 GiB.
 - In-terminal email registration, login and account selection. The CLI and TUI follow the terminal locale with English and Simplified Chinese translations.

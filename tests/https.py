@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import socket
+import subprocess
 import time
 
 from integration import port, process, run
@@ -78,7 +79,10 @@ def secure_checks(work, env, server, chat, nginx_image):
         name = "TLSClient"
         for endpoint, anchor in [(url, None), (f"https://127.0.0.1:{classical_port}", ca)]:
             wrong = Device(work, env, chat, endpoint, "wrong", ca=anchor)
-            wrong("register", "--email", "fail@example.test", "--otp-stdin", success=False, data=b"")
+            args = wrong.invocation("register", "--email", "fail@example.test", "--otp-stdin")
+            rejected = subprocess.run(args, input=b"", capture_output=True, env=env, timeout=20)
+            assert rejected.returncode and b"cannot contact chatd" in rejected.stderr, rejected.stderr
+            assert not (Path(env["CHAT_TEST_INBOX"]) / "fail.otp").exists()
         a.register(name)
         b.register("TLSPeer")
         room = a("dm", "TLSPeer", "Secure transport")
@@ -88,7 +92,13 @@ def secure_checks(work, env, server, chat, nginx_image):
         value = b"Q" * (1024**2)
         a("send", room, data=value)
         assert b("history", room, "--limit", "1").endswith(value.decode())
+        attachment = work / "via-nginx.bin"
+        attachment.write_bytes(os.urandom(5 * 1024**2))
+        a("send-file", room, attachment)
+        position = b("history", room, "--limit", "1").split("\t")[0]
+        b("download", room, position, work / "tls-copy")
+        assert (work / "tls-copy").read_bytes() == attachment.read_bytes()
         log = (work / "tls.log").read_text()
         for row in ["200 /v1/rpc", "101 /v1/notify"]:
             assert f"TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 {row}" in log, log[-500:]
-    print("PASS  HTTPS, WSS, private CA, 1 MiB relay and classical-only key exchange rejection", flush=True)
+    print("PASS  HTTPS, WSS, private CA, 1 MiB text, 5 MiB attachment and classical-only key exchange rejection", flush=True)
