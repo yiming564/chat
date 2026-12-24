@@ -5,7 +5,7 @@ import socket
 import time
 
 from integration import port, process, run
-from scenarios import Device, secret
+from scenarios import Device
 from terminal import terminal_check
 
 
@@ -76,13 +76,11 @@ def secure_checks(work, env, server, chat, nginx_image):
         a = Device(work, env, chat, url, "tls_a", ca=ca)
         b = Device(work, env, chat, url, "tls_b", ca=ca)
         name = "TLSClient"
-        code = secret(work / "tls.code", run([*server, "register", name], env=env))
         for endpoint, anchor in [(url, None), (f"https://127.0.0.1:{classical_port}", ca)]:
             wrong = Device(work, env, chat, endpoint, "wrong", ca=anchor)
-            wrong("activate", name, "--code-file", code, success=False)
-        a("activate", name, "--code-file", code)
-        peer = secret(work / "tlspeer.code", run([*server, "register", "TLSPeer"], env=env))
-        b("activate", "TLSPeer", "--code-file", peer)
+            wrong("register", "--email", "fail@example.test", "--otp-stdin", success=False, data=b"")
+        a.register(name)
+        b.register("TLSPeer")
         room = a("dm", "TLSPeer", "Secure transport")
         b("accept", room)
         assert b("history", room).endswith("Secure transport")

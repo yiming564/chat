@@ -29,24 +29,34 @@ pub async fn load(tx: &mut Tx<'_>, user: Id) -> Result<Directory> {
 }
 
 impl App {
-    pub async fn activate(&self, activation: Activation) -> Result<()> {
-        let Activation {
+    pub async fn register(&self, request: Registration) -> Result<()> {
+        let Registration {
             vault,
             change,
-            code,
+            proof,
             profile,
-        } = activation;
-        vault.validate()?;
+        } = request;
         let identity = vault.body.identity.clone();
-        let digest = hash("activation", code);
+        let (ticket, verified) = self.verified(identity.id, proof).await?;
+        vault.validate()?;
         let mut tx = self.db.begin().await?;
-        let activated=sqlx::query(
-            "UPDATE accounts SET vault=$1, identity=$2,profile=$3,activation_hash=NULL,activation_expires=NULL
-             WHERE id=$4 AND username=$5 AND activation_hash=$6 AND activation_expires>now() AND vault IS NULL")
-            .bind(pack(&vault)).bind(pack(&identity)).bind(pack(&profile))
-            .bind(identity.id.uuid()).bind(&identity.username).bind(&digest[..])
-            .execute(&mut *tx).await?;
-        ensure!(activated.rows_affected() == 1, unauthorized());
+        let inserted = sqlx::query(
+            "INSERT INTO accounts(id, username, email, vault, identity, profile)
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+        )
+        .bind(identity.id.uuid())
+        .bind(&identity.username)
+        .bind(&verified.email)
+        .bind(pack(&vault))
+        .bind(pack(&identity))
+        .bind(pack(&profile))
+        .execute(&mut *tx)
+        .await?;
+        ensure!(
+            inserted.rows_affected() == 1,
+            conflict("username or email is already registered")
+        );
+        verified.consume(&mut tx, identity.id).await?;
         let mut directory = Directory::new(identity);
         self.commit_devices(&mut tx, &mut directory, change, None)
             .await?;
@@ -56,6 +66,9 @@ impl App {
         );
         profile.check(&directory)?;
         tx.commit().await?;
+        // The account primary key already guarantees single consumption even
+        // if Valkey is unavailable after commit. A rejected name can be retried.
+        let _: redis::RedisResult<usize> = self.kv.clone().del(ticket).await;
         Ok(())
     }
 
@@ -82,26 +95,6 @@ impl App {
         Ok(())
     }
 
-    pub async fn pair(&self, session: Session, pair: Signed<Pair>) -> Result<()> {
-        session.password()?;
-        pair.check(&self.vault(session.user).await?.body.identity)?;
-        let _: () = self
-            .kv
-            .clone()
-            .set_ex(format!("chat:pair:{}", pair.code()), pack(pair), PAIR_TTL)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn get_pair(&self, account: Id, code: &str) -> Result<Signed<Pair>> {
-        ensure!(code.len() == 32, "invalid pairing code");
-        let raw: Option<Vec<u8>> = self.kv.clone().get(format!("chat:pair:{code}")).await?;
-        let pair: Signed<Pair> = unpack(&raw.ok_or_else(missing)?)?;
-        pair.check(&self.vault(account).await?.body.identity)?;
-        ensure!(pair.code() == code, "invalid pairing code");
-        Ok(pair)
-    }
-
     pub async fn update_devices(&self, session: Session, change: Update) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let vault: Vec<u8> =
@@ -121,15 +114,10 @@ impl App {
         if dir.head()? == change.record.digest() {
             return Ok(());
         }
-        let code = change.pairing.clone();
         self.commit_devices(&mut tx, &mut dir, change, session.device)
             .await?;
         tx.commit().await?;
         self.wake([session.user]);
-        if let Some(code) = code {
-            let _: redis::RedisResult<usize> =
-                self.kv.clone().del(format!("chat:pair:{code}")).await;
-        }
         Ok(())
     }
 
@@ -145,7 +133,6 @@ impl App {
             batch,
             grants,
             fallback,
-            pairing,
         } = update;
         let account = dir.identity.id;
         let mut roster = dir.verify()?;
@@ -157,13 +144,7 @@ impl App {
         roster.verify_next(&dir.identity, &record)?;
         let new = match &record.body.change {
             Change::Add(d) => {
-                let pair = self
-                    .get_pair(account, pairing.as_deref().context("missing pairing code")?)
-                    .await?;
-                ensure!(
-                    pair.body.device == *d && Some(pair.body.fallback) == fallback,
-                    "pairing does not match"
-                );
+                ensure!(actor.is_none() && grants.is_empty(), unauthorized());
                 Some(d)
             }
             Change::Reset(d) => {
@@ -177,7 +158,7 @@ impl App {
             }
             Change::Revoke(id) => {
                 ensure!(
-                    pairing.is_none() && fallback.is_none(),
+                    grants.is_empty() && fallback.is_none() && actor.is_some(),
                     "invalid revocation"
                 );
                 sqlx::query("UPDATE devices SET active=false WHERE id=$1 AND account=$2")
@@ -200,9 +181,12 @@ impl App {
                 .execute(&mut **tx)
                 .await?;
         }
-        let owner = actor
-            .or_else(|| new.map(|d| d.id))
-            .context("missing batch owner")?;
+        let owner = match record.body.change {
+            Change::Add(_) => account, // Staged with the password session.
+            _ => actor
+                .or_else(|| new.map(|d| d.id))
+                .context("missing batch owner")?,
+        };
         let mut targets: BTreeSet<_> = roster.active.keys().map(|id| (*id, true)).collect();
         targets.insert((account, false));
         batches::finish::<Grant>(tx, owner, batch, targets, account, |part| {

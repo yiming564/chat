@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+lettre.workspace = true
 chat-protocol.workspace = true
 clap.workspace = true
 http-body-util.workspace = true
@@ -19,6 +20,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 minicbor.workspace = true
 redis.workspace = true
+rustls.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true

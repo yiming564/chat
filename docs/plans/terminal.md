@@ -1,0 +1,31 @@
+# Plan for terminal onboarding and attachments
+
+[简体中文](../zh-CN/plans/terminal.md)
+
+## Objective
+
+Let people register, sign in, navigate and share files without leaving the terminal. Preserve the [message trust model](../specs/protocol.md) and replace the stretched README graphic with a screenshot from the terminal renderer.
+
+## Steps
+
+- [x] Review the released protocol, renderer, deployment defaults and test harness.
+- [x] Configure [email registration and password login](../adrs/0006-registration-and-login.md) and check multiple accounts.
+- [ ] Complete the interactive registration, login and account selection screens.
+- [ ] Add typed, encrypted attachments with authenticated chunk storage and recovery.
+- [ ] Implement mouse controls, completion, file drops, image previews and compact sender groups.
+- [ ] Capture and inspect a high-resolution terminal screenshot for both READMEs.
+- [ ] Check the Rust workspace, real services, pseudo-terminal behavior, deployment and translations.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| Baseline | Clean v0.1.0 checkout. The SVG preview applies `textLength` to runs that include padding. A browser can stretch the visible text. |
+| Local tooling | The existing Docker installation has PostgreSQL, Valkey, NGINX and a Playwright image with headless Chromium. |
+| License | Verified the project license against the installed SPDX AGPL-3.0-only text and checked Cargo metadata for four packages. |
+| `python3 tests/integration.py` | Passed through the new loopback SMTP fixture with open and invite-only registration, invalid codes, invitation reuse, multi-account CLI, nine devices, rotation, recovery, WebSockets and terminal interaction. |
+| Rust checks | Strict Clippy and 22 regular Rust tests passed, including canonical local profile paths and SMTP transport policy. |
+
+## Handoff
+
+Use isolated test databases and temporary device profiles. Preserve the operator's existing local environment and volumes. Record progress here and keep ordinary commits local.

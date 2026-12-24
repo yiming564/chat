@@ -33,6 +33,12 @@ pub fn unauthorized() -> anyhow::Error {
 pub fn conflict(msg: &'static str) -> anyhow::Error {
     Failure(StatusCode::CONFLICT, msg).into()
 }
+pub fn invalid(message: &'static str) -> anyhow::Error {
+    Failure(StatusCode::BAD_REQUEST, message).into()
+}
+pub fn unavailable(message: &'static str) -> anyhow::Error {
+    Failure(StatusCode::SERVICE_UNAVAILABLE, message).into()
+}
 pub fn missing() -> anyhow::Error {
     Failure(StatusCode::NOT_FOUND, "record unavailable").into()
 }
@@ -131,9 +137,15 @@ async fn dispatch(app: &App, headers: &HeaderMap, call: Call) -> Result<Vec<u8>>
             return Ok(pack(app.challenge(login).await?));
         }
         Call::Authenticate(signed) => return Ok(pack(app.authenticate(*signed).await?)),
-        Call::Activate(request) => {
-            app.throttle("activation", 240, 60).await?;
-            app.activate(*request).await?;
+        Call::Settings => return Ok(pack(&app.settings)),
+        Call::RequestOtp(email, invitation) => {
+            app.throttle("mail", 240, 60).await?;
+            return Ok(pack(app.request_otp(email, invitation).await?));
+        }
+        Call::VerifyOtp(token, code) => return Ok(pack(app.verify_otp(token, &code).await?)),
+        Call::Register(request) => {
+            app.throttle("registration", 240, 60).await?;
+            app.register(*request).await?;
             return Ok(pack(()));
         }
         _ => {}
@@ -145,7 +157,7 @@ async fn dispatch(app: &App, headers: &HeaderMap, call: Call) -> Result<Vec<u8>>
             return Ok(pack(app.vault(s.user).await?));
         }
         Call::Rewrap(expected, next) => app.rewrap(s, expected, *next).await?,
-        Call::Pair(pair) => app.pair(s, *pair).await?,
+        Call::StageGrants(id, parts) => app.stage(s, id, &parts).await?,
         Call::Directory(cursors) => return Ok(pack(app.directories(s, cursors).await?)),
         Call::Grant(head) => return Ok(pack(app.grant(s, head).await?)),
         Call::Update(update) => app.update_devices(s, *update).await?,
@@ -159,8 +171,6 @@ async fn dispatch(app: &App, headers: &HeaderMap, call: Call) -> Result<Vec<u8>>
 
 async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
     let value = match call {
-        Call::GetPair(code) => pack(app.get_pair(s.user, &code).await?),
-        Call::StageGrants(id, parts) => unit(app.stage(s, id, &parts).await?),
         Call::Profile(profile) => unit(app.profile(s, *profile).await?),
         Call::Lookup(name) => pack(app.lookup(&name).await?),
         Call::Profiles(ids) => pack(app.profiles(ids).await?),

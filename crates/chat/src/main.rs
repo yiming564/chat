@@ -2,7 +2,7 @@
 mod tui;
 
 use anyhow::{Context, Result, ensure};
-use chat_client::{Client, Setup, Transport};
+use chat_client::{Client, Setup, Transport, profile_path, profiles, select_profile};
 use chat_protocol::{
     Id, MAX_TEXT,
     room::{Action, Room},
@@ -11,7 +11,7 @@ use chat_protocol::{
 use clap::{Args, Parser, Subcommand};
 use std::{
     env, fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -21,20 +21,18 @@ use zeroize::Zeroizing;
     name = "chat",
     version,
     about = "Encrypted terminal messenger. Without a command, open the TUI.",
-    after_help = "First use: chat --server https://chat.example.org activate USER\nEach device needs its own directory. This experimental protocol has not been audited."
+    after_help = "First use: chat --server https://chat.example.org register\nEach device needs its own directory. This experimental protocol has not been audited."
 )]
 struct Options {
-    /// Directory for this device (defaults to $XDG_DATA_HOME/chat).
+    /// Account storage root (defaults to $XDG_DATA_HOME/chat).
     #[arg(long, global = true, env = "CHAT_DIR")]
     dir: Option<PathBuf>,
-    /// Service origin for new profiles.
-    #[arg(
-        long,
-        global = true,
-        env = "CHAT_SERVER",
-        default_value = "http://127.0.0.1:7878"
-    )]
-    server: String,
+    /// Server origin. New profiles default to http://127.0.0.1:7878.
+    #[arg(long, global = true, env = "CHAT_SERVER")]
+    server: Option<String>,
+    /// Select a local account by exact username.
+    #[arg(long, global = true, env = "CHAT_ACCOUNT")]
+    account: Option<String>,
     /// Explicit PEM trust anchors for both HTTPS and WSS.
     #[arg(long, global = true, env = "CHAT_CA")]
     ca: Option<PathBuf>,
@@ -59,29 +57,28 @@ struct NewDevice {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Claim a username reserved by an administrator.
-    Activate {
-        #[command(flatten)]
-        device: NewDevice,
+    /// Register after receiving a verification code by email.
+    Register {
         #[arg(long)]
-        code_file: Option<PathBuf>,
+        email: Option<String>,
+        #[arg(long)]
+        invite_file: Option<PathBuf>,
+        /// For scripts. Read one line containing the OTP after the email is sent.
+        #[arg(long)]
+        otp_stdin: bool,
+        #[arg(long)]
+        username: Option<String>,
         #[arg(long)]
         display_name: Option<String>,
+        #[arg(long, default_value = "Terminal")]
+        device_name: String,
     },
-    /// Request authorization for a new device. Approve the printed code on an active one.
-    Link(NewDevice),
-    /// Replace every active device using your account password and restore history.
+    /// Sign in with username and password. Keep other devices active.
+    Login(NewDevice),
+    /// Replace every active device and restore history in a fresh profile.
     Recover(NewDevice),
-    /// Show or renew the pending device's pairing code.
-    PairCode {
-        #[arg(long)]
-        renew: bool,
-    },
-    /// Approve a code obtained directly from your new device.
-    Approve {
-        #[arg(allow_hyphen_values = true)]
-        code: String,
-    },
+    /// List locally enrolled accounts without unlocking them.
+    Accounts,
     /// Revoke another device and rotate its archive access.
     Revoke { device: Id },
     /// List active account devices.
@@ -222,102 +219,122 @@ pub(crate) fn status(client: &Client, room: &Room) -> &'static str {
     }
 }
 
+const LOCAL_SERVER: &str = "http://127.0.0.1:7878";
+
+fn prompt(label: &str) -> Result<String> {
+    eprint!("{label}: ");
+    io::stderr().flush()?;
+    let mut value = String::new();
+    ensure!(io::stdin().read_line(&mut value)? > 0, "input closed");
+    Ok(value.trim().to_owned())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let opts = Options::parse();
-    let dir = match opts.dir {
-        Some(dir) => dir,
-        None => default_dir()?,
-    };
-    let command = opts.command.unwrap_or(Command::Tui);
-    let creating = matches!(
-        command,
-        Command::Activate { .. } | Command::Link(_) | Command::Recover(_)
-    );
-    if !creating && !dir.join("device.vault").exists() {
-        anyhow::bail!(
-            "no profile at {}. Use chat activate USER, chat link USER or chat recover USER with --server and --dir. See chat --help",
-            dir.display()
-        );
-    }
-    let activate = matches!(command, Command::Activate { .. });
-    let password = secret(
-        opts.password_file.as_deref(),
-        if activate {
-            "New account password: "
-        } else {
-            "Account password: "
-        },
-        activate,
-    )?;
-    let setup = |device: NewDevice| -> Result<(String, Transport, String)> {
-        Ok((
-            device.username,
-            Transport::new(&opts.server, opts.ca.as_deref())?,
-            device.device_name,
-        ))
-    };
-    let recovering = matches!(command, Command::Recover(_));
-    let command = match command {
-        Command::Activate {
-            device,
+    let mut opts = Options::parse();
+    let root = opts.dir.take().map_or_else(default_dir, Ok)?;
+    let command = opts.command.take().unwrap_or(Command::Tui);
+    let server = opts.server.as_deref().unwrap_or(LOCAL_SERVER);
+    let ca = opts.ca.as_deref();
+    let pw_file = opts.password_file.as_deref();
+    let reset = matches!(command, Command::Recover(_));
+    match command {
+        Command::Accounts => {
+            for p in profiles(&root)? {
+                println!("@{}\t{}", p.username, p.server);
+            }
+            return Ok(());
+        }
+        Command::Register {
+            email,
+            invite_file,
+            otp_stdin,
+            username,
             display_name,
-            code_file,
+            device_name,
         } => {
-            let code = secret(code_file.as_deref(), "Activation code: ", false)?;
-            let (name, transport, device_name) = setup(device)?;
-            let mut client = Setup {
-                directory: &dir,
-                transport,
-                username: &name,
-                password: password.as_bytes(),
-                device_name,
-            }
-            .activate(&code, display_name.as_deref().unwrap_or(&name))
-            .await?;
-            client.sync().await?;
-            println!("Activated @{} on {}", client.username(), client.device());
-            return Ok(());
-        }
-        Command::Link(device) | Command::Recover(device) => {
-            let (name, transport, device_name) = setup(device)?;
-            let mut client = Setup {
-                directory: &dir,
-                transport,
-                username: &name,
-                password: password.as_bytes(),
-                device_name,
-            }
-            .enroll(recovering)
-            .await?;
-            if let Some(code) = client.pairing_code() {
-                println!("{code}");
+            let transport = Transport::new(server, ca)?;
+            let settings = transport.settings().await?;
+            ensure!(
+                settings.mail_ready,
+                "email registration is not configured on this server"
+            );
+            let address = email.map_or_else(|| prompt("Email"), Ok)?;
+            let invitation = if let Some(path) = invite_file {
+                secret(Some(&path), "", false)?
+            } else if settings.open_registration {
+                Zeroizing::new(String::new())
             } else {
-                let count = client.sync().await?;
-                println!(
-                    "Recovered @{} on {} with {count} messages",
-                    client.username(),
-                    client.device()
-                );
+                ensure!(!otp_stdin, "this server requires --invite-file");
+                secret(None, "Invitation: ", false)?
+            };
+            let token = transport.request_otp(&address, &invitation).await?;
+            let otp = if otp_stdin {
+                Zeroizing::new(prompt("Verification code")?)
+            } else {
+                secret(None, "Verification code: ", false)?
+            };
+            let ticket = transport.verify_otp(token, &otp).await?;
+            let name = username.map_or_else(|| prompt("Username"), Ok)?;
+            let directory = profile_path(&root, server, &name)?;
+            let display = match display_name {
+                Some(name) => name,
+                None if otp_stdin => name.clone(),
+                None => prompt("Display name (blank for username)")?,
+            };
+            let password = secret(pw_file, "New account password: ", true)?;
+            let mut c = Setup {
+                directory: &directory,
+                transport,
+                username: &name,
+                password: password.as_bytes(),
+                device_name,
             }
+            .register(&ticket, if display.is_empty() { &name } else { &display })
+            .await?;
+            drop(password);
+            c.sync().await?;
+            println!("Registered @{} on {}", c.username(), c.device());
             return Ok(());
         }
-        other => other,
-    };
+        Command::Login(device) | Command::Recover(device) => {
+            let name = &device.username;
+            let directory = profile_path(&root, server, name)?;
+            let password = secret(pw_file, "Account password: ", false)?;
+            let mut client = if !reset && directory.join("device.vault").is_file() {
+                Client::open(&directory, password.as_bytes(), ca).await?
+            } else {
+                Setup {
+                    directory: &directory,
+                    transport: Transport::new(server, ca)?,
+                    username: name,
+                    password: password.as_bytes(),
+                    device_name: device.device_name,
+                }
+                .enroll(reset)
+                .await?
+            };
+            drop(password);
+            let count = client.sync().await?;
+            println!(
+                "@{} on {} with {count} new messages",
+                client.username(),
+                client.device()
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let info = select_profile(&root, opts.server.as_deref(), opts.account.as_deref())?
+        .context("no local account. Run chat register or chat login USER")?;
+    let dir = info.directory;
+    let password = secret(pw_file, "Account password: ", false)?;
     let mut c = if matches!(command, Command::History { offline: true, .. }) {
-        Client::open_offline(&dir, password.as_bytes(), opts.ca.as_deref()).await?
+        Client::open_offline(&dir, password.as_bytes(), ca).await?
     } else {
-        Client::open(&dir, password.as_bytes(), opts.ca.as_deref()).await?
+        Client::open(&dir, password.as_bytes(), ca).await?
     };
     match command {
-        Command::PairCode { renew } => {
-            let code = if renew {
-                c.renew_pairing(password.as_bytes()).await?
-            } else {
-                c.pairing_code().context("not waiting for approval")?
-            };
-            println!("{code}");
-        }
         Command::Password { new_password_file } => {
             let new = secret(new_password_file.as_deref(), "New account password: ", true)?;
             c.change_password(password.as_bytes(), new.as_bytes())
@@ -335,7 +352,6 @@ async fn main() -> Result<()> {
 async fn run(mut c: Client, command: Command) -> Result<()> {
     match command {
         Command::Tui => tui::run(c).await?,
-        Command::Approve { code } => println!("{}", c.approve(&code).await?),
         Command::Revoke { device } => {
             c.revoke(device).await?;
             println!("Revoked {device}");

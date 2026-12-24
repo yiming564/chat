@@ -95,8 +95,6 @@ pub struct State {
     #[n(10)]
     pub pending: Option<Outbox>,
     #[n(11)]
-    pub pair: Option<Signed<chat_protocol::api::Pair>>,
-    #[n(12)]
     pub seen: BTreeSet<Id>,
 }
 
@@ -114,7 +112,6 @@ impl State {
             cursor: 0,
             index: BTreeMap::new(),
             pending: None,
-            pair: None,
             seen: BTreeSet::new(),
         }
     }
@@ -158,7 +155,7 @@ impl Store {
         }
         ensure!(
             dir.is_dir(),
-            "no device at {}. Activate, link or recover first",
+            "no device at {}. Register or log in first",
             dir.display()
         );
         let lock = OpenOptions::new()

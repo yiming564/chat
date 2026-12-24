@@ -31,7 +31,7 @@ impl fmt::Display for HttpError {
 }
 impl std::error::Error for HttpError {}
 
-fn origin(server: &str) -> Result<Url> {
+pub(crate) fn origin(server: &str) -> Result<Url> {
     let mut url = Url::parse(server)?;
     ensure!(
         url.username().is_empty()
@@ -105,6 +105,27 @@ impl Transport {
             http: builder.build()?,
             tls,
         })
+    }
+
+    pub async fn settings(&self) -> Result<Settings> {
+        self.request(&Call::Settings, None).await
+    }
+
+    pub async fn request_otp(&self, email: &str, invitation: &str) -> Result<Token> {
+        let invite = invitation.trim();
+        self.request(
+            &Call::RequestOtp(
+                email.trim().to_owned(),
+                (!invite.is_empty()).then(|| invite.to_owned()),
+            ),
+            None,
+        )
+        .await
+    }
+
+    pub async fn verify_otp(&self, token: Token, code: &str) -> Result<RegistrationTicket> {
+        self.request(&Call::VerifyOtp(token, code.trim().to_owned()), None)
+            .await
     }
 
     pub fn server(&self) -> &str {

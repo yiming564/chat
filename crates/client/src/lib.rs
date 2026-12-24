@@ -1,6 +1,7 @@
 //! Stateful client shared by the CLI and TUI.
 mod account;
 mod network;
+mod profiles;
 mod send;
 mod store;
 mod sync;
@@ -11,6 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 use store::{Header, State, Store, local_key};
 
 pub use network::{Api, HttpError, Notification, Transport};
+pub use profiles::{ProfileInfo, profile_path, profiles, select_profile};
 pub use store::{Contact, Conversation, Line};
 
 pub struct Client {

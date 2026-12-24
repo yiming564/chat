@@ -3,17 +3,29 @@ SELECT pg_advisory_xact_lock(64473910);
 
 CREATE TABLE IF NOT EXISTS accounts (
     id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
-    username text COLLATE "C" NOT NULL UNIQUE CHECK (username ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
-    activation_hash bytea,
-    activation_expires timestamptz,
-    vault bytea,
+    username text COLLATE "C" NOT NULL CHECK (username ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+    email text,
+    vault bytea NOT NULL,
     identity bytea,
     profile bytea,
     profile_serial bigint NOT NULL DEFAULT 1 CHECK (profile_serial > 0),
     head bytea,
     revision bigint NOT NULL DEFAULT 0,
-    delivered bigint NOT NULL DEFAULT 0,
-    CHECK ((vault IS NULL) = (activation_hash IS NOT NULL))
+    delivered bigint NOT NULL DEFAULT 0
+);
+
+-- Preserve v0.1.0 accounts and leave retired reservations inert. A new
+-- registration can reuse an unclaimed name without taking its old ID.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email text;
+CREATE UNIQUE INDEX IF NOT EXISTS active_usernames ON accounts(username) WHERE vault IS NOT NULL;
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_username_key;
+CREATE UNIQUE INDEX IF NOT EXISTS account_emails ON accounts(lower(email)) WHERE email IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS registration_invites (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    digest bytea NOT NULL UNIQUE,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',
+    used_by uuid REFERENCES accounts(id)
 );
 
 CREATE TABLE IF NOT EXISTS devices (

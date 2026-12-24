@@ -4,8 +4,8 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
-from integration import run, sql
-from scenarios import Device, secret
+from integration import sql
+from scenarios import Device
 
 
 @contextlib.contextmanager
@@ -70,9 +70,8 @@ def link(env):
 def delivery_checks(work, env, server, chat, owner):
     with link(env) as (url, control):
         user = "Riley"
-        code = secret(work / "riley.code", run([*server, "register", user], env=env))
         writer = Device(work, env, chat, url, "riley")
-        writer("activate", user, "--code-file", code)
+        writer.register(user)
         control.redirect = True
         writer("sync", success=False)
         control.redirect = False
@@ -107,8 +106,7 @@ def delivery_checks(work, env, server, chat, owner):
         # A change to someone else's devices leaves the writer in the room,
         # but still invalidates their existing sender period.
         tablet = Device(work, env, chat, "http://" + env["CHAT_LISTEN"], "tablet", owner.password)
-        token = tablet("link", "b.ob_-1")
-        control.before_post = lambda: owner("approve", token)
+        control.before_post = lambda: tablet("login", "b.ob_-1")
         writer("send", group, "Old device roster", success=False)
         assert control.before_post is None
         writer("send", group, "New device roster")
@@ -118,13 +116,17 @@ def delivery_checks(work, env, server, chat, owner):
 
 
 def many_devices(work, env, server, chat, url, sender):
-    code = secret(work / "fleet.code", run([*server, "register", "Fleet"], env=env))
     primary = Device(work, env, chat, url, "fleet")
-    primary("activate", "Fleet", "--code-file", code)
+    primary.register("Fleet")
     for n in range(8):
         last = Device(work, env, chat, url, f"linked{n}", primary.password)
-        primary("approve", last("link", "Fleet", "--device-name", f"Device {n}"))
+        last("login", "Fleet", "--device-name", f"Device {n}")
     assert len(primary("devices").splitlines()) == 9
+    # Login now immediately synchronizes each enrolled device. Model eight
+    # offline devices whose one-time keys have been consumed since then.
+    sql(env, """DELETE FROM prekeys WHERE device IN
+        (SELECT d.id FROM devices d JOIN accounts a ON d.account=a.id
+         WHERE a.username='Fleet' ORDER BY d.id LIMIT 8 OFFSET 1)""")
     room = sender("dm", "Fleet", "While offline")
     primary("accept", room)
     assert sql(env, "SELECT count(*) FROM devices WHERE fallback_used AND active") == "8"

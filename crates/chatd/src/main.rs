@@ -2,16 +2,12 @@ mod accounts;
 mod auth;
 mod batches;
 mod messaging;
+mod registration;
 mod rooms;
 mod web;
 
 use anyhow::{Context, Result, ensure};
-use chat_protocol::{
-    Id,
-    api::Token,
-    crypto::{hash, random},
-    format_bytes, username,
-};
+use chat_protocol::{Id, api::Settings};
 use clap::{Parser, Subcommand};
 use redis::{ConnectionAddr, aio::ConnectionManager};
 use sqlx::{
@@ -43,11 +39,9 @@ struct Options {
 enum Command {
     /// Apply the PostgreSQL schema to a dedicated database.
     Migrate,
-    /// Reserve a username and print a single-use activation code.
-    Register { username: String },
-    /// Invalidate an unclaimed activation code and issue another.
-    Reissue { username: String },
-    /// Show reserved and activated usernames.
+    /// Issue a single-use registration invitation, valid for 24 hours.
+    Invite,
+    /// List usernames and their verified registration addresses.
     Users,
     /// Check readiness over the loopback HTTP endpoint.
     Health {
@@ -65,12 +59,20 @@ enum Command {
             hide_env_values = true
         )]
         valkey_url: String,
+        /// Require an invitation or allow open registration. Both verify email.
+        #[arg(long, env = "CHAT_REGISTRATION", value_enum, default_value = "invite")]
+        registration: RegistrationMode,
+        /// Maximum size of one attachment in MiB.
+        #[arg(long, env = "CHAT_MAX_ATTACHMENT_MIB", default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..=65536))]
+        max_attachment_mib: u64,
     },
 }
 
 #[derive(Clone)]
 struct App {
     db: PgPool,
+    settings: Settings,
+    mail: Option<Arc<registration::Mailer>>,
     kv: ConnectionManager,
     notify: broadcast::Sender<Arc<BTreeSet<Id>>>,
 }
@@ -130,25 +132,11 @@ async fn migrate(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-async fn issue(db: &PgPool, name: &str, replace: bool) -> Result<()> {
-    username(name)?;
-    let code: Token = random().into();
-    let digest = hash("activation", code);
-    let query = if replace {
-        "UPDATE accounts SET activation_hash=$2, activation_expires=now()+interval '24 hours'
-        WHERE username=$1 AND vault IS NULL RETURNING id"
-    } else {
-        "INSERT INTO accounts(username,activation_hash,activation_expires)
-         VALUES ($1,$2,now()+interval '24 hours') ON CONFLICT DO NOTHING RETURNING id"
-    };
-    let id: Option<uuid::Uuid> = sqlx::query_scalar(query)
-        .bind(name)
-        .bind(&digest[..])
-        .fetch_optional(db)
-        .await?;
-    let id = id.ok_or_else(|| anyhow::anyhow!("username is unavailable for this operation"))?;
-    println!("{id}.{}", format_bytes(&code[..]));
-    Ok(())
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RegistrationMode {
+    #[value(alias = "invite-only")]
+    Invite,
+    Open,
 }
 
 #[tokio::main]
@@ -157,6 +145,14 @@ async fn main() -> Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "chatd=info".into()))
         .init();
     let args = Options::parse();
+    // Use the same hybrid-only TLS policy for outbound SMTP as for chat.
+    use rustls::crypto::aws_lc_rs;
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+    provider.cipher_suites = vec![aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384];
+    provider
+        .install_default()
+        .map_err(|_| anyhow::anyhow!("TLS provider was already initialized"))?;
     if let Command::Serve { listen, .. } | Command::Health { listen } = &args.command {
         ensure!(
             listen.ip().is_loopback(),
@@ -176,22 +172,46 @@ async fn main() -> Result<()> {
     match args.command {
         Command::Health { .. } => unreachable!(),
         Command::Migrate => migrate(&db).await?,
-        Command::Register { username } => issue(&db, &username, false).await?,
-        Command::Reissue { username } => issue(&db, &username, true).await?,
+        Command::Invite => registration::invite(&db).await?,
         Command::Users => {
-            let users: Vec<(String, bool)> =
-                sqlx::query_as("SELECT username,vault IS NOT NULL FROM accounts ORDER BY username")
-                    .fetch_all(&db)
-                    .await?;
-            for (name, active) in users {
-                println!("{name}\t{}", if active { "active" } else { "reserved" });
+            let users: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT username,email FROM accounts WHERE vault IS NOT NULL ORDER BY username",
+            )
+            .fetch_all(&db)
+            .await?;
+            for (name, email) in users {
+                println!("{name}\t{}", email.as_deref().unwrap_or("-"));
             }
         }
-        Command::Serve { listen, valkey_url } => {
+        Command::Serve {
+            listen,
+            valkey_url,
+            registration,
+            max_attachment_mib,
+        } => {
+            let mail = registration::Mailer::from_env()?.map(Arc::new);
+            if mail.is_none() {
+                tracing::warn!("email registration unavailable until CHAT_SMTP_HOST is configured");
+            }
+            let settings = Settings {
+                open_registration: matches!(registration, RegistrationMode::Open),
+                mail_ready: mail.is_some(),
+                max_attachment_bytes: max_attachment_mib * 1024 * 1024,
+            };
             migrate(&db).await?;
             let kv = valkey(&valkey_url).await?;
             let (notify, _) = broadcast::channel(256);
-            web::serve(App { db, kv, notify }, listen).await?;
+            web::serve(
+                App {
+                    db,
+                    kv,
+                    notify,
+                    settings,
+                    mail,
+                },
+                listen,
+            )
+            .await?;
         }
     }
     Ok(())

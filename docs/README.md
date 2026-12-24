@@ -22,6 +22,8 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 - [Messaging protocol design](specs/protocol.md) describes trust boundaries, key distribution and history recovery.
 - [Implementation plan](plans/messaging.md) records decisions in progress, checkpoints and verification.
 
+- [Terminal onboarding and attachments](plans/terminal.md) tracks registration, file sharing, interaction and the terminal screenshot.
+
 ## Working on a change
 
 1. **Before starting**, read the relevant documents and check the implementation. Reuse existing documents where possible. A small correction may need only an edit to the affected file.

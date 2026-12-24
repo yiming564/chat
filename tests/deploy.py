@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 from integration import port, run, start
-from scenarios import Device, secret
+from scenarios import Device
 
 
 def verify_unit(work, binary):
@@ -37,13 +37,14 @@ def ready(url):
     raise AssertionError("Compose stack never became ready")
 
 
-def compose_check(work, image, chat):
+def compose_check(work, image, chat, smtp):
     project = "chat-test-" + secrets.token_hex(6)
     env_file = work / "compose.env"
     run(["sh", "deploy/init-env.sh", env_file])
     assert env_file.stat().st_mode & 0o777 == 0o600
     run(["sh", "deploy/init-env.sh", env_file], success=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CHAT_", "COMPOSE_"))}
+    env.update(smtp)
     env.update(CHAT_PORT=str(port()), CHAT_PG_PORT=str(port()), CHAT_KV_PORT=str(port()),
                CHATD_IMAGE=image)
     url = f"http://127.0.0.1:{env['CHAT_PORT']}"
@@ -58,9 +59,8 @@ def compose_check(work, image, chat):
         compose("up", "--wait", "--wait-timeout", "75", "--pull", "never")
         ready(url)
         assert compose("exec", "-T", "chatd", "id", "-u") == "65532"
-        code = secret(work / "compose.code", compose("exec", "-T", "chatd", "chatd", "register", "River"))
         user = Device(work, env, chat, url, "river")
-        user("activate", "River", "--code-file", code)
+        user.register("River")
         room = user("group", "Practice")
         user("send", room, "Remember this")
 
@@ -109,7 +109,8 @@ def hosted_unit(work, binary, chat, env):
     unit = Path("/run/systemd/system") / (name + ".service")
     config = work / "ci.env"
     config.write_text("".join(f"{key}={env[key]}\n" for key in
-                              ("CHAT_DATABASE_URL", "CHAT_VALKEY_URL", "CHAT_LISTEN")))
+                              ("CHAT_DATABASE_URL", "CHAT_VALKEY_URL", "CHAT_LISTEN", "CHAT_REGISTRATION",
+                               "CHAT_SMTP_HOST", "CHAT_SMTP_PORT", "CHAT_SMTP_SECURITY", "CHAT_SMTP_FROM")))
     config.chmod(0o600)
     unit_file = work / unit.name
     unit_file.write_text(Path("deploy/chatd.service").read_text()
@@ -129,15 +130,14 @@ def hosted_unit(work, binary, chat, env):
         sudo("systemctl", "start", unit.name)
         ready(url)
         run([binary, "health"], env=env)
-        code = secret(work / "ci.code", run([binary, "register", "UnitTest"], env=env))
         user = Device(work, env, chat, url, "unit-device")
-        user("activate", "UnitTest", "--code-file", code)
+        user.register("UnitTest")
         room = user("group", "Unit test")
         user("send", room, "Service reboot")
         sudo("systemctl", "restart", unit.name)
         ready(url)
         assert user("history", room).endswith("Service reboot")
-        print("PASS  systemd start, readiness, activation, restart and history", flush=True)
+        print("PASS  systemd start, readiness, email registration, restart and history", flush=True)
     except Exception:
         print(sudo("journalctl", "--no-pager", "-n", "15", "-u", unit.name))
         raise

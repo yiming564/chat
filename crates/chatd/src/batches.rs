@@ -31,8 +31,25 @@ impl Item for Parcel {
 impl App {
     pub async fn stage<T: Item>(&self, session: Session, id: Id, parts: &[Part<T>]) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        session.lock(&mut tx).await?;
-        insert(&mut tx, session.user, session.device()?, id, parts).await?;
+        let owner = if let Some(device) = session.device {
+            session.lock(&mut tx).await?;
+            device
+        } else {
+            // Password sessions can stage archive grants for their own account.
+            ensure!(T::KIND == Grant::KIND, crate::web::unauthorized());
+            let raw: Vec<u8> =
+                sqlx::query_scalar("SELECT vault FROM accounts WHERE id=$1 FOR SHARE")
+                    .bind(session.user.uuid())
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let vault: crypto::Signed<identity::Vault> = unpack(&raw)?;
+            ensure!(
+                session.password()? == vault.body.revision,
+                crate::web::unauthorized()
+            );
+            session.user
+        };
+        insert(&mut tx, session.user, owner, id, parts).await?;
         tx.commit().await?;
         Ok(())
     }

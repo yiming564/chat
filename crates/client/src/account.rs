@@ -43,16 +43,9 @@ impl Setup<'_> {
         Ok(client)
     }
 
-    pub async fn activate(self, code: &str, display: &str) -> Result<Client> {
+    pub async fn register(self, ticket: &RegistrationTicket, display: &str) -> Result<Client> {
         let store = Store::lock(self.directory, true)?;
-        let (account, secret) = code
-            .trim()
-            .split_once('.')
-            .context("invalid activation code")?;
-        let id = account.parse()?;
-        let token: [u8; 32] = parse_bytes(secret)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid activation code"))?;
+        let id = ticket.account;
         label(display)?;
         let (identity, root) = Root::generate(id, self.username)?;
         let master = Secret::random();
@@ -84,17 +77,16 @@ impl Setup<'_> {
             batch: Id::new(),
             grants,
             fallback: Some(fallback),
-            pairing: None,
         };
         let slot = vault.body.slot.clone();
-        let request = Activation {
-            code: token.into(),
+        let request = Registration {
+            proof: ticket.proof,
             vault,
             change,
             profile: profile.clone(),
         };
         self.transport
-            .request::<()>(&Call::Activate(Box::new(request)), None)
+            .request::<()>(&Call::Register(Box::new(request)), None)
             .await?;
         self.finish(
             store,
@@ -109,8 +101,8 @@ impl Setup<'_> {
         )
     }
 
-    /// Linking never imports a session from another device. Recovery resets
-    /// the device roster and requires a signature from the decrypted root.
+    /// Sign a new device with the account root. Only explicit recovery
+    /// resets the other devices. No live session is copied between devices.
     pub async fn enroll(self, recover: bool) -> Result<Client> {
         let store = Store::lock(self.directory, true)?;
         let (api, vault, unlock) = self.transport.unlock(self.username, self.password).await?;
@@ -127,39 +119,35 @@ impl Setup<'_> {
         contact.verified = true;
         let (mut state, fallback) = new_device()?;
         let device = state.keys.device(self.device_name.clone())?;
-        if recover {
-            let root = v.root(&master)?;
-            let latest = contact.directory.latest()?;
-            let grant: Part<Grant> = api.call(Call::Grant(latest.digest())).await?;
-            let old = latest.unlock(&root.recovery, None, &grant)?;
-            let (record, grants, key) =
-                contact
-                    .directory
-                    .rotate(Change::Reset(device), None, &root.key, Some(&old))?;
-            let update = Update {
-                record: record.clone(),
-                batch: Id::new(),
-                grants,
-                fallback: Some(fallback),
-                pairing: None,
-            };
-            api.submit(Call::Update(Box::new(update))).await?;
-            contact.directory.log.push(record);
-            state.archives = contact.directory.history_keys(key)?;
+        let root = v.root(&master)?;
+        let latest = contact.directory.latest()?;
+        let grant: Part<Grant> = api.call(Call::Grant(latest.digest())).await?;
+        let old = latest.unlock(&root.recovery, None, &grant)?;
+        let change = if recover {
+            Change::Reset(device)
         } else {
-            let pair = Signed::new(
-                "pair",
-                Pair {
-                    account: hash("identity", &v.identity),
-                    device,
-                    fallback,
-                    expires: now() + PAIR_TTL,
-                },
-                &state.keys.key,
-            )?;
-            api.submit(Call::Pair(Box::new(pair.clone()))).await?;
-            state.pair = Some(pair);
+            Change::Add(device)
+        };
+        let (record, mut grants, key) =
+            contact
+                .directory
+                .rotate(change, None, &root.key, Some(&old))?;
+        let batch = Id::new();
+        if !recover {
+            for page in grants.chunks(MAX_PAGE) {
+                api.submit(Call::StageGrants(batch, page.to_vec())).await?;
+            }
+            grants.clear();
         }
+        let update = Update {
+            record: record.clone(),
+            batch,
+            grants,
+            fallback: Some(fallback),
+        };
+        api.submit(Call::Update(Box::new(update))).await?;
+        contact.directory.log.push(record);
+        state.archives = contact.directory.history_keys(key)?;
         self.finish(store, master, v.slot, state, contact)
     }
 }
@@ -172,32 +160,6 @@ fn new_device() -> Result<(State, Signed<Prekey>)> {
 }
 
 impl Client {
-    pub fn pairing_code(&self) -> Option<String> {
-        self.state.pair.as_ref().map(Signed::<Pair>::code)
-    }
-
-    pub async fn renew_pairing(&mut self, password: &[u8]) -> Result<String> {
-        let (api, vault, _) = self.api.transport.unlock(self.username(), password).await?;
-        ensure!(
-            self.me()?.directory.identity == vault.body.identity,
-            "account identity changed"
-        );
-        let mut pair = self
-            .state
-            .pair
-            .as_ref()
-            .context("not awaiting approval")?
-            .body
-            .clone();
-        pair.expires = now() + PAIR_TTL;
-        let signed = Signed::new("pair", pair, &self.state.keys.key)?;
-        api.submit(Call::Pair(Box::new(signed.clone()))).await?;
-        let code = signed.code();
-        self.state.pair = Some(signed);
-        self.save()?;
-        Ok(code)
-    }
-
     pub async fn change_password(&mut self, current: &[u8], next: &[u8]) -> Result<()> {
         let (api, vault, unlock) = self.api.transport.unlock(self.username(), current).await?;
         ensure!(
@@ -217,32 +179,9 @@ impl Client {
         self.save()
     }
 
-    pub async fn approve(&mut self, code: &str) -> Result<Id> {
-        self.sync().await?;
-        let request: Signed<Pair> = self.api.call(Call::GetPair(code.into())).await?;
-        request.check(&self.me()?.directory.identity)?;
-        ensure!(request.code() == code, "pairing code mismatch");
-        let id = request.body.device.id;
-        self.update_devices(
-            Change::Add(request.body.device),
-            Some(request.body.fallback),
-            Some(code.to_owned()),
-        )
-        .await?;
-        Ok(id)
-    }
-
     pub async fn revoke(&mut self, id: Id) -> Result<()> {
         self.sync().await?;
-        self.update_devices(Change::Revoke(id), None, None).await
-    }
-
-    async fn update_devices(
-        &mut self,
-        change: Change,
-        fallback: Option<Signed<Prekey>>,
-        pairing: Option<String>,
-    ) -> Result<()> {
+        let change = Change::Revoke(id);
         let me = self.user();
         let dir = &self.me()?.directory;
         let old = self
@@ -262,8 +201,7 @@ impl Client {
             record: record.clone(),
             batch,
             grants: vec![],
-            fallback,
-            pairing,
+            fallback: None,
         };
         self.api.submit(Call::Update(Box::new(update))).await?;
         self.state.archives.insert(record.digest(), secret);

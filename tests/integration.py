@@ -47,7 +47,15 @@ def process(command, env, log):
 
 @contextlib.contextmanager
 def services(work, native=False):
-    env = os.environ.copy()
+    from smtp_fixture import inbox
+    with inbox(work) as smtp, storage(work, native) as env:
+        env.update(smtp)
+        yield env
+
+
+@contextlib.contextmanager
+def storage(work, native):
+    env = {k:v for k,v in os.environ.items() if not k.startswith("CHAT_")}
     dbpass = secrets.token_hex(24)
     kvpass = secrets.token_hex(24)
     dbport, kvport = port(), port()
@@ -133,15 +141,9 @@ def start(work, env, server, stack):
 def server_checks(env, server, url):
     run([*server, "health"], env=env)
     run([*server, "serve", "--listen", "0.0.0.0:7878"], env=env, success=False)
-    for invalid in ["+alpha", "alpha+beta", "alias~", "a@b"]:
-        run([*server, "register", invalid], env=env, success=False)
-    for name in ["Case", "case", "One_user.ok-3"]:
-        run([*server, "register", name], env=env)
-    run([*server, "register", "case"], env=env, success=False)
-    previous = run([*server, "register", "Unclaimed"], env=env)
-    fresh = run([*server, "reissue", "Unclaimed"], env=env)
-    assert previous != fresh and previous.split(".")[0] == fresh.split(".")[0]
-    assert len(run([*server, "users"], env=env).splitlines()) == 4
+    run([*server, "register", "Reserved"], env=env, success=False)
+    run([*server, "reissue", "Reserved"], env=env, success=False)
+    assert len(run([*server, "invite"], env=env)) == 10
     for media, data, status in [("text/plain", b"x", 415), ("application/cbor", b"\x80", 400),
                                 ("application/cbor", b"x" * 4_200_000, 413)]:
         req = urllib.request.Request(url + "/v1/rpc", data, {"Content-Type": media})
@@ -164,7 +166,7 @@ def server_checks(env, server, url):
         WHERE t.relkind='r' AND s.nspname='public' AND NOT EXISTS (
           SELECT 1 FROM pg_constraint c WHERE c.conrelid=t.oid AND c.contype='c'
             AND pg_get_constraintdef(c.oid) LIKE '%uuid_extract_version(id)%7%')""") == "0"
-    print("PASS  PostgreSQL schema, Valkey, case-sensitive registration and CBOR boundary")
+    print("PASS  PostgreSQL schema, Valkey, invitation command and CBOR boundary")
 
 
 def main():
@@ -182,14 +184,20 @@ def main():
     args = parser.parse_args()
     server = [args.bin_dir / "chatd"]
     if args.image:
-        server = ["docker", "run", "--rm", "--network=host", "-e", "CHAT_DATABASE_URL",
-                  "-e", "CHAT_LISTEN", "-e", "CHAT_VALKEY_URL", args.image]
+        server = ["docker", "run", "--rm", "--network=host"]
+        for key in ("CHAT_DATABASE_URL", "CHAT_LISTEN", "CHAT_VALKEY_URL", "CHAT_REGISTRATION",
+                    "CHAT_SMTP_HOST", "CHAT_SMTP_PORT", "CHAT_SMTP_SECURITY", "CHAT_SMTP_FROM",
+                    "CHAT_MAX_ATTACHMENT_MIB"):
+            server.extend(["-e", key])
+        server.append(args.image)
     with tempfile.TemporaryDirectory(prefix="chat-test.") as root:
         work = Path(root)
         if args.deployment:
             from deploy import compose_check, verify_unit
             verify_unit(work, args.bin_dir / "chatd")
-            compose_check(work, args.image or "chatd:local", args.bin_dir / "chat")
+            from smtp_fixture import inbox
+            with inbox(work) as smtp:
+                compose_check(work, args.image or "chatd:local", args.bin_dir / "chat", smtp)
             return
         with services(work, args.native) as env, contextlib.ExitStack() as stack:
             run([*server, "migrate"], env=env)
@@ -209,7 +217,7 @@ def main():
 
             if args.capacity:
                 assert not args.image, "capacity tests require locally built binaries"
-                env.update(CHAT_TEST_ADMIN=str(args.bin_dir.resolve() / "chatd"), CHAT_TEST_CAPACITY="disposable")
+                env.update(CHAT_TEST_CAPACITY="disposable")
                 profile = ["--release"] if args.bin_dir.name == "release" else []
                 subprocess.run(["cargo", "test", "--locked", *profile, "-p", "chat-client", "--lib", "live_capacity",
                                 "--", "--ignored", "--nocapture"],env=env,timeout=2700,check=True)
@@ -219,6 +227,9 @@ def main():
                 print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
                 return
             server_checks(env, server, url)
+            if not args.terminal_only:
+                from registration import check_registration
+                check_registration(work, env, server, args.bin_dir / "chat", url)
             if not args.server_only:
                 from scenarios import exercise
                 exercise(work, env, server, args.bin_dir / "chat", url, restart, args.terminal_only)

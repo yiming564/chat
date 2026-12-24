@@ -338,7 +338,15 @@ impl Roster {
                     ensure!(author.is_none(), "only the account root may reset devices");
                     self.active.clear();
                 } else {
-                    self.get(author.ok_or_else(|| anyhow!("missing approver"))?)?;
+                    ensure!(
+                        self.head.is_some(),
+                        "the first revision must initialize the roster"
+                    );
+                    // A root signature adds a device without retiring earlier ones.
+                    // Old logs may also contain a signature from a then-active device.
+                    if let Some(id) = author {
+                        self.get(id)?;
+                    }
                 }
                 label(&device.name)?;
                 device.encryption.validate()?;
@@ -390,13 +398,13 @@ impl Directory {
         self.log
             .last()
             .map(Record::digest)
-            .ok_or_else(|| anyhow!("account not activated"))
+            .ok_or_else(|| anyhow!("empty account directory"))
     }
 
     pub fn latest(&self) -> Result<&Record> {
         self.log
             .last()
-            .ok_or_else(|| anyhow!("account not activated"))
+            .ok_or_else(|| anyhow!("empty account directory"))
     }
 
     pub fn verify(&self) -> Result<Roster> {

@@ -1,0 +1,93 @@
+//! Each server and exact username gets its own independently locked device.
+//! Discovery reads the existing public header. No second account index or
+//! persistent default login is needed, even with multiple processes.
+use crate::{network::origin, store::Header};
+use anyhow::{Result, ensure};
+use chat_protocol::{crypto::hash, format_bytes, username};
+use minicbor::Decoder;
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileInfo {
+    pub username: String,
+    pub server: String,
+    pub directory: PathBuf,
+}
+
+fn read_profile(dir: &Path) -> Result<ProfileInfo> {
+    let mut data = vec![];
+    fs::File::open(dir.join("device.vault"))?
+        .take(16384)
+        .read_to_end(&mut data)?;
+    let mut decoder = Decoder::new(&data);
+    ensure!(decoder.array()? == Some(2), "invalid profile");
+    let header: Header = decoder.decode()?;
+    ensure!(header.version == 1, "unsupported profile version");
+    username(&header.username)?;
+    Ok(ProfileInfo {
+        server: origin(&header.server)?.to_string(),
+        username: header.username,
+        directory: dir.to_owned(),
+    })
+}
+
+pub fn profiles(root: &Path) -> Result<Vec<ProfileInfo>> {
+    let mut profiles = vec![];
+    let accounts = root.join("accounts");
+    if accounts.is_dir() {
+        for entry in fs::read_dir(accounts)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() && entry.path().join("device.vault").is_file() {
+                profiles.push(read_profile(&entry.path())?);
+            }
+        }
+    }
+    profiles.sort_by(|a, b| (&a.username, &a.server).cmp(&(&b.username, &b.server)));
+    Ok(profiles)
+}
+
+pub fn select_profile(
+    root: &Path,
+    server: Option<&str>,
+    name: Option<&str>,
+) -> Result<Option<ProfileInfo>> {
+    let server = server.map(origin).transpose()?;
+    let mut matching = profiles(root)?.into_iter().filter(|p| {
+        server.as_ref().is_none_or(|s| s.as_str() == p.server)
+            && name.is_none_or(|n| n == p.username)
+    });
+    let first = matching.next();
+    ensure!(
+        matching.next().is_none(),
+        "multiple accounts. Use chat accounts, --account USER and --server ORIGIN"
+    );
+    Ok(first)
+}
+
+pub fn profile_path(root: &Path, server: &str, name: &str) -> Result<PathBuf> {
+    username(name)?;
+    let server = origin(server)?;
+    let digest = hash("local-profile", (server.as_str(), name));
+    Ok(root.join("accounts").join(format_bytes(&digest[..32])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_names_and_canonical_origins() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = |server, name| profile_path(dir.path(), server, name);
+        let a = path("https://EXAMPLE.org:443", "May")?;
+        assert_eq!(a, path("https://example.org/", "May")?);
+        assert_ne!(a, path("https://example.org", "may")?);
+        assert_ne!(a, path("https://two.example.org", "May")?);
+        assert!(path("https://example.org", "../escape").is_err());
+        assert!(path("http://example.org", "May").is_err());
+        Ok(())
+    }
+}

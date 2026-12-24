@@ -1,6 +1,9 @@
 """Workflows against actual clients. No in-process access to private protocol state."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import secrets
+import subprocess
+import time
 
 from integration import run, sql
 
@@ -20,6 +23,31 @@ class Device:
         if ca:
             self.command.extend(["--ca", ca])
 
+    def register(self, username, display=None, invite=None, *, email=None, success=True, wrong=False):
+        email = email or (secrets.token_hex(10) + "@example.test")
+        output = Path(self.env["CHAT_TEST_INBOX"]) / (email.split("@")[0].lower() + ".otp")
+        args = self.invocation("register", "--email", email, "--username", username, "--otp-stdin")
+        if display:
+            args.extend(["--display-name", display])
+        if invite:
+            args.extend(["--invite-file", invite])
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=self.env) as p:
+            for _ in range(600):
+                if output.exists() or p.poll() is not None:
+                    break
+                time.sleep(.025)
+            if not output.exists() and p.poll() is None:
+                p.kill()
+                raise AssertionError("test SMTP delivery timed out")
+            code = output.read_text() if output.exists() else ""
+            if wrong and code:
+                code = str((int(code) + 1) % 1000000).zfill(6)
+            stdout, stderr = p.communicate((code + "\n").encode(), timeout=60)
+        if (p.returncode == 0) != success:
+            raise AssertionError(f"{username} registration: {stderr.decode()[-500:]}")
+        return (stdout if success else stderr).decode()
+
     def invocation(self, *args, password=None):
         return [*self.command, "--password-file", password or self.password, *args]
 
@@ -35,9 +63,8 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
         return Device(work, env, chat, url, name, *args, **kwargs)
 
     def register(name, display):
-        code = secret(work / (name + ".code"), run([*server, "register", name], env=env))
         device = new(name)
-        device("activate", name, "--code-file", code, "--display-name", display)
+        device.register(name, display)
         return device
 
     from terminal import terminal_check, terminal_rooms
@@ -45,16 +72,9 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
         terminal_rooms(register("Terry", "Terry"), register("b.ob_-1", "小波"))
         return
 
-    expired = secret(work / "old.code", run([*server,"register","Expired"],env=env))
-    sql(env,"UPDATE accounts SET activation_expires=now()-interval '1 minute' WHERE username='Expired'")
-    new("expired")("activate","Expired","--code-file",expired,success=False)
-    run([*server,"reissue","Expired"],env=env)
-    new("previous")("activate","Expired","--code-file",expired,success=False)
     a = register("Alice", "Alice 林")
-    run([*server,"reissue","Alice"],env=env,success=False)
     b = register("b.ob_-1", "小波")
     c = register("Carol", "Carol")
-    new("reuse")("activate", "Alice", "--code-file", work / "Alice.code", success=False)
     a("sync", password=b.password, success=False)
     a("lookup", "alice", success=False)
     assert "Alice 林" in b("lookup", "Alice")
@@ -63,7 +83,7 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     b("verify", "Alice", fingerprint)
     a("profile", "艾丽丝")
     assert "艾丽丝\tverified\t" + fingerprint in b("lookup", "Alice")
-    print("PASS  activation, local unlock, exact usernames, display names and verification", flush=True)
+    print("PASS  email verification, local unlock, exact usernames, display names and verification", flush=True)
 
     marker = "hello-秘密-" + secrets.token_hex(8)
     room = a("dm", "b.ob_-1", marker)
@@ -122,11 +142,8 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     print("PASS  invitations, removal, rejoin, transfer, exit, dissolution and history boundaries", flush=True)
 
     linked = new("laptop", a.password)
-    code = linked("link", "Alice", "--device-name", "Laptop")
-    assert linked("pair-code") == code
-    linked("sync", success=False)
-    device = a("approve", code)
-    a("approve", code, success=False)
+    linked("login", "Alice", "--device-name", "Laptop")
+    device = linked("whoami").split("Device\t")[1].splitlines()[0]
     assert device in a("devices") and "Laptop" in linked("devices")
     linked("profile", "Alice Moon")
     assert "Alice Moon @Alice" in b("rooms")
@@ -149,10 +166,10 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     b("send", room, "After revocation")
     assert a("history", room).endswith("After revocation")
     assert "After revocation" not in linked("history", room, "--offline")
-    print("PASS  device approval, encrypted archive transfer, concurrent send and revocation", flush=True)
+    print("PASS  password login, encrypted archive transfer, concurrent send and revocation", flush=True)
 
     other = new("other", a.password)
-    a("approve", other("link", "Alice"))
+    other("login", "Alice")
     other("sync")
     updated = secret(work / "updated.pass")
     a("password", "--new-password-file", updated, password=b.password, success=False)

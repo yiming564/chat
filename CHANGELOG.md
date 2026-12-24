@@ -7,6 +7,13 @@
 ### Added
 
 - The GNU Affero General Public License version 3 only, with license metadata for the workspace and container image.
+- Configurable open or invite-only email registration. Administrators issue short invitations with `chatd invite`.
+- Independent per-server, per-username profiles with `chat accounts`, `chat login` and `--account`.
+
+### Changed
+
+- **Breaking** — Update both server and client. Email verification replaces username reservations and activation codes. A password login adds a root-signed device without approval. Pairing commands are removed.
+- **Local storage** — Old single-profile directories are left untouched and are no longer read. Sign in to restore server history. Queued messages and contact verification labels remain on the original device.
 
 ## 0.1.0 - 2026-12-24
 

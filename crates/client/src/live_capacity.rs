@@ -3,26 +3,27 @@ use super::*;
 use chat_protocol::api::Call;
 use std::{
     env,
-    process::Command,
     time::{Duration, Instant},
 };
 
 async fn member(base: &Path, url: &str, pos: usize) -> Result<Client> {
     let username = format!("Member{pos}");
-    let code = Command::new(env::var("CHAT_TEST_ADMIN")?)
-        .args(["register", &username])
-        .env("TOKIO_WORKER_THREADS", "2")
-        .output()?;
-    ensure!(code.status.success(), "reservation failed for {username}");
+    let transport = Transport::new(url, None)?;
+    let email = format!("member{pos}@example.test");
+    let request = transport.request_otp(&email, "").await?;
+    let code = std::fs::read_to_string(
+        Path::new(&env::var("CHAT_TEST_INBOX")?).join(format!("member{pos}.otp")),
+    )?;
+    let ticket = transport.verify_otp(request, &code).await?;
     let password = random::<32>();
     Setup {
         directory: &base.join(&username),
-        transport: Transport::new(url, None)?,
+        transport,
         username: &username,
         password: &password,
         device_name: "One".into(),
     }
-    .activate(std::str::from_utf8(&code.stdout)?, &username)
+    .register(&ticket, &username)
     .await
 }
 
@@ -46,7 +47,7 @@ async fn change(client: &Client, room: Id, previous: Hash, action: Action) -> Re
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL and Valkey and honors the activation rate limit"]
+#[ignore = "requires disposable PostgreSQL and Valkey and honors the registration rate limit"]
 async fn live_capacity() -> Result<()> {
     let addr: std::net::SocketAddr = env::var("CHAT_LISTEN")?.parse()?;
     ensure!(
@@ -60,7 +61,7 @@ async fn live_capacity() -> Result<()> {
     let id = owner.action(None, Action::Group("Capacity".into())).await?;
     let mut head = owner.room(id)?.head;
     let mut reader = None;
-    // Keep under the public limit of 240 activations per minute.
+    // Keep under the public limit of 240 registration emails per minute.
     let mut pacing = tokio::time::interval(Duration::from_millis(275));
     pacing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     for n in 1..=MAX_MEMBERS {

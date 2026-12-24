@@ -10,14 +10,13 @@ impl Client {
         let inventory: Inventory = self.api.call(Call::Inventory).await?;
         let me = self.user();
         let mut changed = false;
-        if inventory.head != self.me()?.directory.head()? || self.state.pair.is_some() {
+        if inventory.head != self.me()?.directory.head()? {
             refresh(&self.api, &mut self.state.contacts, &[me]).await?;
             let active = self.me()?.directory.verify()?;
             ensure!(
                 active.get(self.device())?.key == self.state.keys.key.public()?,
                 "device identity changed"
             );
-            self.state.pair = None;
             self.state.senders.clear();
             changed = true;
         }
