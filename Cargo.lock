@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "chat"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "chat-client",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "chat-client"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "chat-protocol",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "chat-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "chatd"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",

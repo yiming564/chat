@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-24
+
 ### Fixed
 
 - Publish eight native archives and `SHA256SUMS` without waiting for an Intel Mac runner. The first downloadable build includes the 0.3.0 message reader, resizable sidebar and terminal image fixes. Existing 0.2.0 and 0.3.0 profiles and databases need no migration.
