@@ -16,6 +16,32 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [ ] Implement and verify the shared protocol, server and client.
 - [ ] Exercise the deployment paths, document limitations and verify release readiness.
 
+## Proposed implementation checkpoints
+
+These details are open for review before implementation.
+
+1. Set up a Rust 2024 Cargo workspace with a shared protocol library, client library, server binary and terminal binary. Keep application secrets and terminal code out of the server. Use deterministic CBOR arrays with explicit field indices, binary identifiers, bounded decoding and a versioned API. Test encoding fixtures and rejection of malformed inputs.
+2. Implement the signed account and device log. Anchor the first event at the account root. Bind later changes to the previous event digest and require authorization by an active device. Recovery resets the roster with the offline root. Deliver fresh archive key material to the new roster and the recovery identity, retaining access to earlier history through encrypted links. Check signed transitions and fingerprint continuity on clients.
+3. Implement room state transitions, key distribution and message processing. Bind a sender period to the signed room state and the complete set of participating account revisions. Require a new period whenever this set changes. Test both directions, simultaneous starts, replay rejection, stale membership and history recovery.
+4. Implement PostgreSQL persistence and Valkey ephemera behind a loopback-only Axum service. Commit a message, any new key distribution and per-account delivery positions atomically. Allocate ordered positions under row locks. UUIDv7 identifiers alone do not guarantee commit order. Check retries using a stable client message ID. Use an authenticated paginated HTTP long poll for catch-up and live updates.
+5. Persist client state behind a single-writer lock and authenticated encryption. Stage outbound ciphertext and advanced key state durably before network submission. On uncertain delivery, retry the same envelope. Validate received items before committing the new cursor and state together. Test restart and interruption.
+6. Share a client library between a scriptable CLI and an interactive terminal interface. Exercise the CLI using multiple accounts and distinct state directories. Cover the TUI with deterministic terminal rendering and an interactive pseudo-terminal smoke test.
+7. Verify real PostgreSQL and Valkey services, the external HTTPS proxy, a non-root Docker image, a hardened systemd unit and restart behavior. Document administrator setup, recovery, failure modes and security limitations.
+
+## Test matrix
+
+| Scenario | Expected evidence |
+| --- | --- |
+| Activation and key slots | Expired or reused activation codes fail. Unlocking with the wrong password fails. Rewrapping the master key preserves data. |
+| Trust and account changes | First contact pins a stable fingerprint. A conflicting identity or history blocks further use. A new authorized device sees its own account's sent and received messages. |
+| Direct and group messages | One typed ciphertext serves all recipients. Tests include non-ASCII text, tampering, simultaneous starts, reordered requests and both ratchet directions. |
+| Group membership | A later member receives no earlier history. A former member cannot read new traffic. A stale send races with a membership change without leaking to the wrong roster. |
+| Recovery and rotation | A fresh client restores unread history with no old device online. Revocation replaces archive and sender material. Old device authorization fails. |
+| Delivery and restart | Retry after a lost acknowledgement creates one server record. Restarting clients and services preserves order, counters and pending work. |
+| Transport and storage | Reject insecure remote URLs, redirects, downgraded TLS and malformed CBOR. Inspect PostgreSQL primary keys, backup contents and client files. |
+| Terminal | Scripted CLI flows and a pseudo-terminal exercise sending, receiving and clean shutdown. Test narrow layouts, Unicode, controls and scrolling. |
+| Operations | Run locked builds, unit and integration tests, formatting and Clippy. Exercise a real Docker service, verify the systemd unit and record deployment checks separately. |
+
 ## Verification
 
 | Check | Result |

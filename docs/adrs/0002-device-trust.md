@@ -15,6 +15,8 @@ Use the account root as the persistent contact identity. Pin its fingerprint on 
 
 Store end-to-end encrypted history backups on the service. Do not use client-to-client history copying or manual history export files. Keep the ability to decrypt history separate from a live ratchet's ability to send.
 
+Use a random 256-bit master key for private account data. Store the encrypted master key in a versioned unlock slot. Only password slots with [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html) are in scope initially. A password change rewraps the master key. A future hardware or SSH unlock method can have its own slot format. Never send the password to the service.
+
 ## Alternatives
 
 Requiring the root for every device change increases routine exposure to the recovery secret. Requiring a working device for every change would make recovery after total device loss impossible. A server account password would add a second authentication system.

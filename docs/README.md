@@ -13,6 +13,7 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 ## Encrypted messaging
 
 - [First client and server](specs/messaging.md) covers user-visible behavior and acceptance criteria.
+- [Messaging protocol design](specs/protocol.md) describes trust boundaries, key distribution and history recovery.
 - [Implementation plan](plans/messaging.md) records decisions in progress, checkpoints and verification.
 
 ## Working on a change
