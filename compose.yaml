@@ -53,6 +53,13 @@ services:
       CHAT_LISTEN: 127.0.0.1:${CHAT_PORT:-7878}
       CHAT_DATABASE_URL: postgres://chat:${CHAT_DB_PASSWORD}@127.0.0.1:${CHAT_PG_PORT:-55432}/chat?sslmode=disable
       CHAT_VALKEY_URL: redis://:${CHAT_KV_PASSWORD}@127.0.0.1:${CHAT_KV_PORT:-56379}/0
+    healthcheck:
+      test: ["CMD", "chatd", "health"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+      timeout: 5s
+      retries: 3
     depends_on:
       postgres:
         condition: service_healthy

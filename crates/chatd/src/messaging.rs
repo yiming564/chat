@@ -53,11 +53,21 @@ impl App {
         ensure!(state.can_send(s.user), unauthorized());
         let recipients: Vec<Uuid> = state.recipients().keys().map(|id| id.uuid()).collect();
         let targets: Vec<Uuid> = ids.iter().map(|id| id.uuid()).collect();
-        let eligible:Vec<Uuid>=sqlx::query_scalar(
-            "SELECT id FROM devices WHERE active AND account=ANY($1) AND id=ANY($2) ORDER BY id FOR UPDATE")
-            .bind(&recipients).bind(&targets).fetch_all(&mut *tx).await?;
+        // Include the caller in the lock order. Claims in two different rooms
+        // can otherwise lock one another's sender device in opposite order.
+        let caller = s.device()?.uuid();
+        ensure!(!targets.contains(&caller), "cannot claim own prekey");
+        let eligible: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM devices WHERE active AND account=ANY($1) AND (id=ANY($2) OR id=$3)
+             ORDER BY id FOR UPDATE",
+        )
+        .bind(&recipients)
+        .bind(&targets)
+        .bind(caller)
+        .fetch_all(&mut *tx)
+        .await?;
         ensure!(
-            eligible.len() == ids.len(),
+            eligible.len() == ids.len() + 1 && eligible.contains(&caller),
             conflict("prekey recipients changed")
         );
         s.lock(&mut tx).await?;

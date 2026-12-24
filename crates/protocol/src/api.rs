@@ -219,4 +219,6 @@ pub enum Call {
     Materials(#[n(0)] Id), // Materials
     #[n(23)]
     Roster(#[n(0)] Id, #[n(1)] Hash), // BTreeMap<Id, Hash>, empty on a match
+    #[n(24)]
+    Profiles(#[n(0)] Vec<Id>), // BTreeMap<Id, u64>
 }

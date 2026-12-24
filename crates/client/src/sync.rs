@@ -51,6 +51,15 @@ impl Client {
             self.api.submit(Call::Refill(upload)).await?;
         }
         self.refresh_rooms().await?;
+        let mut visible = BTreeSet::from([self.user()]);
+        for view in self
+            .rooms()
+            .values()
+            .filter(|view| view.room.kind == RoomType::Direct && !view.room.closed)
+        {
+            visible.extend(view.room.recipients().into_keys());
+        }
+        self.refresh_profiles(visible).await?;
         loop {
             let deliveries: Vec<Delivery> = self.api.call(Call::Pull(self.state.cursor)).await?;
             if deliveries.is_empty() {
@@ -62,6 +71,44 @@ impl Client {
             self.save()?;
         }
         Ok((self.state.cursor - before) as usize)
+    }
+
+    /// Profile serials are just hints. Changed names are accepted only with
+    /// a valid signature linked to the locally pinned device directory.
+    async fn refresh_profiles(&mut self, users: BTreeSet<Id>) -> Result<()> {
+        let ids: Vec<_> = users.into_iter().collect();
+        let mut changed = vec![];
+        for batch in ids.chunks(MAX_PAGE) {
+            let found: BTreeMap<Id, u64> = self.api.call(Call::Profiles(batch.to_vec())).await?;
+            ensure!(
+                found.keys().copied().eq(batch.iter().copied()),
+                "unexpected profile list"
+            );
+            for (id, serial) in found {
+                let old = self.contact(id)?.profile.body.serial;
+                ensure!(serial >= old, "profile rolled back");
+                if serial > old {
+                    changed.push(id);
+                }
+            }
+        }
+        if !changed.is_empty() {
+            refresh(&self.api, &mut self.state.contacts, &changed).await?;
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub async fn refresh_members(&mut self, id: Id) -> Result<()> {
+        self.sync().await?;
+        let room = self.room(id)?;
+        let ids = room
+            .members
+            .keys()
+            .chain(room.invitations.keys())
+            .copied()
+            .collect();
+        self.refresh_profiles(ids).await
     }
 
     pub(crate) async fn refresh_rooms(&mut self) -> Result<()> {

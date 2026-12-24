@@ -5,7 +5,7 @@ mod messaging;
 mod rooms;
 mod web;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chat_protocol::{
     Id,
     api::Token,
@@ -28,10 +28,13 @@ use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(about = "Single-domain encrypted chat relay and account administration")]
+#[command(
+    version,
+    about = "Single-domain encrypted chat relay and account administration"
+)]
 struct Options {
     #[arg(long, env = "CHAT_DATABASE_URL", hide_env_values = true)]
-    database_url: String,
+    database_url: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -46,6 +49,11 @@ enum Command {
     Reissue { username: String },
     /// Show reserved and activated usernames.
     Users,
+    /// Check readiness over the loopback HTTP endpoint.
+    Health {
+        #[arg(long, env = "CHAT_LISTEN", default_value = "127.0.0.1:7878")]
+        listen: SocketAddr,
+    },
     /// Run the loopback HTTP and notification service.
     Serve {
         #[arg(long, env = "CHAT_LISTEN", default_value = "127.0.0.1:7878")]
@@ -149,14 +157,24 @@ async fn main() -> Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "chatd=info".into()))
         .init();
     let args = Options::parse();
-    if let Command::Serve { listen, .. } = &args.command {
+    if let Command::Serve { listen, .. } | Command::Health { listen } = &args.command {
         ensure!(
             listen.ip().is_loopback(),
             "chatd listens only on loopback. Terminate TLS at a local reverse proxy."
         );
     }
-    let db = database(&args.database_url).await?;
+    if let Command::Health { listen } = args.command {
+        tokio::time::timeout(Duration::from_secs(4), web::check(listen)).await??;
+        return Ok(());
+    }
+    let db = database(
+        args.database_url
+            .as_deref()
+            .context("set CHAT_DATABASE_URL or --database-url")?,
+    )
+    .await?;
     match args.command {
+        Command::Health { .. } => unreachable!(),
         Command::Migrate => migrate(&db).await?,
         Command::Register { username } => issue(&db, &username, false).await?,
         Command::Reissue { username } => issue(&db, &username, true).await?,

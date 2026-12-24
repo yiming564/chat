@@ -25,6 +25,20 @@ impl Client {
     /// Open locally, including when offline. A password changed elsewhere
     /// requires fetching the newer slot once before the cache can unlock.
     pub async fn open(dir: &Path, password: &[u8], ca: Option<&Path>) -> Result<Self> {
+        Self::unlock(dir, password, ca, true).await
+    }
+
+    /// An explicit offline read must not issue an account challenge, even after a failed unlock.
+    pub async fn open_offline(dir: &Path, password: &[u8], ca: Option<&Path>) -> Result<Self> {
+        Self::unlock(dir, password, ca, false).await
+    }
+
+    async fn unlock(
+        dir: &Path,
+        password: &[u8],
+        ca: Option<&Path>,
+        allow_refresh: bool,
+    ) -> Result<Self> {
         let store = Store::lock(dir, false)?;
         let (mut header, sealed) = store.load()?;
         let transport = Transport::new(&header.server, ca)?;
@@ -32,6 +46,9 @@ impl Client {
         let mut newer = None;
         let master = match slot.open(&slot.kdf.derive(password)?) {
             Ok(master) => master,
+            Err(e) if !allow_refresh => {
+                return Err(e.context("could not unlock the local password slot"));
+            }
             Err(_) => {
                 let (_, vault, unlock) = transport
                     .unlock(&header.username, password)
@@ -170,3 +187,6 @@ impl Client {
     }
 }
 pub use account::Setup;
+
+#[cfg(test)]
+mod live_capacity;

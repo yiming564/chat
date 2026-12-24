@@ -282,14 +282,44 @@ impl App {
         );
         label(&p.display)?;
         profile.verify("display-name", &device.key)?;
-        sqlx::query("UPDATE accounts SET profile=$1 WHERE id=$2")
-            .bind(pack(profile))
+        sqlx::query("UPDATE accounts SET profile=$1,profile_serial=$3 WHERE id=$2")
+            .bind(pack(&profile))
             .bind(session.user.uuid())
+            .bind(i64::try_from(p.serial)?)
             .execute(&mut *tx)
             .await?;
+        let peers: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT CASE WHEN direct_low=$1 THEN direct_high ELSE direct_low END FROM rooms
+              WHERE direct_low=$1 OR direct_high=$1",
+        )
+        .bind(session.user.uuid())
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut viewers = vec![session.user];
+        for id in peers {
+            viewers.push(id.try_into()?);
+        }
         tx.commit().await?;
-        self.wake([session.user]);
+        self.wake(viewers);
         Ok(())
+    }
+
+    pub async fn profiles(&self, ids: Vec<Id>) -> Result<BTreeMap<Id, u64>> {
+        ensure!(
+            !ids.is_empty() && ids.len() <= MAX_PAGE,
+            "invalid profile page"
+        );
+        let keys: Vec<Uuid> = ids.iter().map(|id| id.uuid()).collect();
+        let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT id,profile_serial FROM accounts WHERE id=ANY($1) AND profile IS NOT NULL",
+        )
+        .bind(&keys)
+        .fetch_all(&self.db)
+        .await?;
+        ensure!(rows.len() == keys.len(), missing());
+        rows.into_iter()
+            .map(|(id, serial)| Ok((id.try_into()?, u64::try_from(serial)?)))
+            .collect()
     }
 
     pub async fn directories(

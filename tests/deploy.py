@@ -1,12 +1,14 @@
 """Exercise the shipped unit and an isolated Compose project."""
+import contextlib
 import os
 from pathlib import Path
 import secrets
 import shutil
+import subprocess
 import time
 import urllib.request
 
-from integration import port, run
+from integration import port, run, start
 from scenarios import Device, secret
 
 
@@ -61,6 +63,26 @@ def compose_check(work, image, chat):
         user("activate", "River", "--code-file", code)
         room = user("group", "Practice")
         user("send", room, "Remember this")
+
+        # Verify the documented backup commands, then run a second relay
+        # against the restored copy without modifying the live database.
+        pg = ["exec", "-T", "postgres"]
+        archive = subprocess.run([*base,*pg,"pg_dump","-U","chat_admin","-Fc","chat"],
+                                 capture_output=True, env=env, timeout=60, check=True).stdout
+        assert "TABLE DATA public messages" in run([*base,*pg,"pg_restore","--list"], data=archive, env=env)
+        compose(*pg,"createdb","-U","chat_admin","-O","chat","restored")
+        run([*base,*pg,"pg_restore","-U","chat_admin","-d","restored","--exit-on-error"],data=archive,env=env)
+        credentials = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+        copy = dict(env, CHAT_LISTEN=f"127.0.0.1:{port()}",
+                    CHAT_DATABASE_URL=f"postgres://chat:{credentials['CHAT_DB_PASSWORD']}@127.0.0.1:{env['CHAT_PG_PORT']}/restored?sslmode=disable",
+                    CHAT_VALKEY_URL=f"redis://:{credentials['CHAT_KV_PASSWORD']}@127.0.0.1:{env['CHAT_KV_PORT']}/1")
+        with contextlib.ExitStack() as stack:
+            endpoint, _ = start(work,copy,["docker","run","--rm","--network=host","-e","CHAT_LISTEN",
+                                           "-e","CHAT_DATABASE_URL","-e","CHAT_VALKEY_URL",image], stack)
+            recovered = Device(work,env,chat,endpoint,"backup-river",user.password)
+            recovered("recover","River")
+            assert recovered("history",room).endswith("Remember this")
+        print("PASS  pg_dump, pg_restore and full client recovery from the restored copy",flush=True)
         compose("down", "--timeout", "5")
         compose("up", "--wait", "--wait-timeout", "75", "--pull", "never")
         ready(url)
@@ -74,3 +96,54 @@ def compose_check(work, image, chat):
     finally:
         # Only this randomized, disposable test project owns this volume.
         compose("down", "--timeout", "4", "--volumes")
+
+
+def hosted_unit(work, binary, chat, env):
+    """Use a disposable hosted VM for a full system service lifecycle check."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("CHAT_TEST_RUNNER") != "github-hosted":
+        raise RuntimeError("the runtime unit check is only for a GitHub-hosted runner")
+    if Path("/proc/1/comm").read_text().strip() != "systemd":
+        raise RuntimeError("the runner does not use systemd")
+    name = "chat-ci-" + secrets.token_hex(6)
+    base = Path("/opt") / name
+    unit = Path("/run/systemd/system") / (name + ".service")
+    config = work / "ci.env"
+    config.write_text("".join(f"{key}={env[key]}\n" for key in
+                              ("CHAT_DATABASE_URL", "CHAT_VALKEY_URL", "CHAT_LISTEN")))
+    config.chmod(0o600)
+    unit_file = work / unit.name
+    unit_file.write_text(Path("deploy/chatd.service").read_text()
+                         .replace("/etc/chat/chatd.env", str(base / "chatd.env"))
+                         .replace("/usr/local/bin/chatd", str(base / "chatd")))
+    url = "http://" + env["CHAT_LISTEN"]
+
+    def sudo(*args):
+        return run(["sudo", "-n", *args])
+
+    sudo("mkdir", "-m", "0755", base)
+    try:
+        sudo("install", "-m", "0755", binary, base / "chatd")
+        sudo("install", "-m", "0600", config, base / "chatd.env")
+        sudo("install", "-m", "0644", unit_file, unit)
+        sudo("systemctl", "daemon-reload")
+        sudo("systemctl", "start", unit.name)
+        ready(url)
+        run([binary, "health"], env=env)
+        code = secret(work / "ci.code", run([binary, "register", "UnitTest"], env=env))
+        user = Device(work, env, chat, url, "unit-device")
+        user("activate", "UnitTest", "--code-file", code)
+        room = user("group", "Unit test")
+        user("send", room, "Service reboot")
+        sudo("systemctl", "restart", unit.name)
+        ready(url)
+        assert user("history", room).endswith("Service reboot")
+        print("PASS  systemd start, readiness, activation, restart and history", flush=True)
+    except Exception:
+        print(sudo("journalctl", "--no-pager", "-n", "15", "-u", unit.name))
+        raise
+    finally:
+        subprocess.run(["sudo", "-n", "systemctl", "stop", unit.name], check=False)
+        for path in (unit, base / "chatd", base / "chatd.env"):
+            subprocess.run(["sudo", "-n", "unlink", path], check=False)
+        sudo("rmdir", base)
+        sudo("systemctl", "daemon-reload")

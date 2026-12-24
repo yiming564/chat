@@ -182,11 +182,13 @@ fn empty(f: &mut Frame<'_>, area: Rect, card: Option<&Card>) {
         ],
         Some(card) if card.state == "request" && card.direct => vec![
             "Private request",
+            card.detail.as_str(),
             "Messages stay hidden until you accept.",
             "/accept     /block",
         ],
         Some(card) if card.state == "request" => vec![
             "Group invitation",
+            card.detail.as_str(),
             "Join to receive new messages.",
             "/accept     /decline",
         ],

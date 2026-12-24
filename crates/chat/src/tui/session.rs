@@ -86,14 +86,17 @@ impl View {
                     .find(|id| *id != c.user())
                     .and_then(|other| c.contacts().get(&other))
                     .map(|person| {
-                        if person.verified {
-                            "verified"
-                        } else {
-                            "unverified"
-                        }
+                        format!(
+                            "@{} · {}",
+                            person.name(),
+                            if person.verified {
+                                "verified"
+                            } else {
+                                "unverified"
+                            }
+                        )
                     })
-                    .unwrap_or("private")
-                    .to_owned()
+                    .unwrap_or_else(|| "private".into())
             } else {
                 format!("{} members · owner {}", r.members.len(), c.handle(r.owner))
             };
@@ -287,7 +290,10 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
                 skip: 0,
             }
         }
-        "/members" => result.panel = Some(members(c, room()?)?),
+        "/members" => {
+            c.refresh_members(room()?).await?;
+            result.panel = Some(members(c, room()?)?);
+        }
         "/invite" => {
             c.invite(room()?, name).await?;
             result.notice = Some(format!("Invited @{name}"));
@@ -316,13 +322,19 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
 pub async fn work(mut client: Client, mut jobs: mpsc::Receiver<Job>, replies: mpsc::Sender<Reply>) {
     while let Some(mut job) = jobs.recv().await {
         let syncing = matches!(job.task, Task::Sync);
+        let before = client.pending();
         let result = match &job.task {
             Task::Sync => client.sync().await.map(|_| Outcome::default()),
             Task::Read => Ok(Outcome::default()),
             Task::Input(text) => submit(&mut client, &mut job.focus, text).await,
         };
         let retry = match job.task {
-            Task::Input(text) if result.is_err() && client.pending().is_none() => Some(text),
+            Task::Input(text)
+                if result.is_err()
+                    && (client.pending().is_none() || client.pending() == before) =>
+            {
+                Some(text)
+            }
             _ => None,
         };
         let view = View::capture(&mut client, job.focus);

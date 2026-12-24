@@ -103,6 +103,17 @@ def delivery_checks(work, env, server, chat, owner):
         writer("accept", group)
         writer("send", group, "New membership")
         assert owner("history", group).endswith("New membership")
+
+        # A change to someone else's devices leaves the writer in the room,
+        # but still invalidates their existing sender period.
+        tablet = Device(work, env, chat, "http://" + env["CHAT_LISTEN"], "tablet", owner.password)
+        token = tablet("link", "b.ob_-1")
+        control.before_post = lambda: owner("approve", token)
+        writer("send", group, "Old device roster", success=False)
+        assert control.before_post is None
+        writer("send", group, "New device roster")
+        delivered = tablet("history", group)
+        assert "Old device roster" not in delivered and delivered.endswith("New device roster")
     print("PASS  redirects, lost acknowledgement, identical retry, corrupt delivery and stale roster", flush=True)
 
 

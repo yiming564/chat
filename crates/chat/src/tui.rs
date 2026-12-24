@@ -1,4 +1,6 @@
 mod editor;
+#[cfg(test)]
+mod preview;
 mod render;
 mod session;
 
@@ -296,6 +298,7 @@ impl Ui {
 
 async fn interact(terminal: &mut ratatui::DefaultTerminal, mut client: Client) -> Result<()> {
     let mut ui = Ui::new(View::capture(&mut client, Focus::default())?);
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut hints = client.api().notifications();
     let mut input = EventStream::new();
     let (jobs, receiver) = mpsc::channel(1);
@@ -327,6 +330,7 @@ async fn interact(terminal: &mut ratatui::DefaultTerminal, mut client: Client) -
             _=fallback.tick()=>if !matches!(ui.socket,Connection::Online){ui.sync=true;},
             reply=replies.recv()=>ui.apply(reply.context("client task stopped")?),
             _=tokio::signal::ctrl_c()=>break,
+            _=term.recv()=>break,
         }
     }
     worker.abort();

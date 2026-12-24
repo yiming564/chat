@@ -8,3 +8,7 @@
 *.vault.lock
 *.code
 __pycache__/
+*.dump
+*.pass
+device.lock
+chatd.env

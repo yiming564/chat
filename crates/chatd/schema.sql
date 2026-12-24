@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     vault bytea,
     identity bytea,
     profile bytea,
+    profile_serial bigint NOT NULL DEFAULT 1 CHECK (profile_serial > 0),
     head bytea,
     revision bigint NOT NULL DEFAULT 0,
     delivered bigint NOT NULL DEFAULT 0,
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     CHECK (direct_low IS NULL AND direct_high IS NULL OR direct_low < direct_high),
     UNIQUE (direct_low, direct_high)
 );
+CREATE INDEX IF NOT EXISTS rooms_direct_high ON rooms(direct_high) WHERE direct_high IS NOT NULL;
 CREATE TABLE IF NOT EXISTS room_events (
     id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
     room uuid NOT NULL REFERENCES rooms(id),

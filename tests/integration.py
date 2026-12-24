@@ -131,6 +131,8 @@ def start(work, env, server, stack):
 
 
 def server_checks(env, server, url):
+    run([*server, "health"], env=env)
+    run([*server, "serve", "--listen", "0.0.0.0:7878"], env=env, success=False)
     for invalid in ["+alpha", "alpha+beta", "alias~", "a@b"]:
         run([*server, "register", invalid], env=env, success=False)
     for name in ["Case", "case", "One_user.ok-3"]:
@@ -157,6 +159,11 @@ def server_checks(env, server, url):
          WHERE c.table_name=t.table_name AND c.constraint_type='PRIMARY KEY'
            AND x.data_type='uuid' AND x.column_name='id')""")
     assert count == "0"
+    assert sql(env, """SELECT count(*) FROM pg_class t
+        JOIN pg_namespace s ON t.relnamespace=s.oid
+        WHERE t.relkind='r' AND s.nspname='public' AND NOT EXISTS (
+          SELECT 1 FROM pg_constraint c WHERE c.conrelid=t.oid AND c.contype='c'
+            AND pg_get_constraintdef(c.oid) LIKE '%uuid_extract_version(id)%7%')""") == "0"
     print("PASS  PostgreSQL schema, Valkey, case-sensitive registration and CBOR boundary")
 
 
@@ -164,9 +171,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
     parser.add_argument("--image", help="Run the relay from this Docker image")
+    parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
     parser.add_argument("--server-only", action="store_true")
     parser.add_argument("--tls", action="store_true", help="Also run a local hybrid TLS reverse proxy")
     parser.add_argument("--nginx-image", help="Run the TLS checks with this NGINX image")
+    parser.add_argument("--hosted-unit", action="store_true", help="Run the systemd service in hosted CI")
+    parser.add_argument("--capacity", action="store_true", help="Run the opt-in full 2,000-account test")
     parser.add_argument("--deployment", action="store_true", help="Check systemd and a disposable Compose project")
     parser.add_argument("--native", action="store_true", help="Use locally installed PostgreSQL and Valkey")
     args = parser.parse_args()
@@ -183,18 +193,35 @@ def main():
             return
         with services(work, args.native) as env, contextlib.ExitStack() as stack:
             run([*server, "migrate"], env=env)
+            if args.hosted_unit:
+                from deploy import hosted_unit
+                hosted_unit(work, args.bin_dir / "chatd", args.bin_dir / "chat", env)
+                return
             url, relay = start(work, env, server, stack)
 
             def restart():
                 nonlocal relay
                 relay.terminate()
                 relay.wait(10)
+                if "CHAT_TEST_KV" in env:
+                    run(["docker","restart","-t","2",env["CHAT_TEST_KV"]],env=env)
                 _, relay = start(work, env, server, stack)
 
+            if args.capacity:
+                assert not args.image, "capacity tests require locally built binaries"
+                env.update(CHAT_TEST_ADMIN=str(args.bin_dir.resolve() / "chatd"), CHAT_TEST_CAPACITY="disposable")
+                profile = ["--release"] if args.bin_dir.name == "release" else []
+                subprocess.run(["cargo", "test", "--locked", *profile, "-p", "chat-client", "--lib", "live_capacity",
+                                "--", "--ignored", "--nocapture"],env=env,timeout=2700,check=True)
+                assert sql(env,"SELECT count(*) FROM deliveries") == "4000"
+                assert sql(env,"SELECT count(*) FROM periods") == "1"
+                assert sql(env,"SELECT count(*) FROM messages") == "2"
+                print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
+                return
             server_checks(env, server, url)
             if not args.server_only:
                 from scenarios import exercise
-                exercise(work, env, server, args.bin_dir / "chat", url, restart)
+                exercise(work, env, server, args.bin_dir / "chat", url, restart, args.terminal_only)
             if args.tls or args.nginx_image:
                 from https import secure_checks
                 secure_checks(work, env, server, args.bin_dir / "chat", args.nginx_image)

@@ -21,6 +21,9 @@ chat-protocol = { path = "crates/protocol" }
 clap = { version = "4.6", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 futures-util = "0.3"
+http-body-util = "0.1"
+hyper = {version="1",features=["client","http1"]}
+hyper-util = {version="0.1",features=["tokio"]}
 libcrux-kem = "=0.0.12"
 minicbor = { version = "2.3", features = ["std", "derive"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }

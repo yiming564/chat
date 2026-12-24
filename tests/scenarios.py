@@ -30,7 +30,7 @@ class Device:
             raise AssertionError(f"{self.directory.name}: {args[0]} failed\n{e}") from e
 
 
-def exercise(work, env, server, chat, url, restart):
+def exercise(work, env, server, chat, url, restart, terminal_only):
     def new(name, *args, **kwargs):
         return Device(work, env, chat, url, name, *args, **kwargs)
 
@@ -40,7 +40,18 @@ def exercise(work, env, server, chat, url, restart):
         device("activate", name, "--code-file", code, "--display-name", display)
         return device
 
+    from terminal import terminal_check, terminal_rooms
+    if terminal_only:
+        terminal_rooms(register("Terry", "Terry"), register("b.ob_-1", "小波"))
+        return
+
+    expired = secret(work / "old.code", run([*server,"register","Expired"],env=env))
+    sql(env,"UPDATE accounts SET activation_expires=now()-interval '1 minute' WHERE username='Expired'")
+    new("expired")("activate","Expired","--code-file",expired,success=False)
+    run([*server,"reissue","Expired"],env=env)
+    new("previous")("activate","Expired","--code-file",expired,success=False)
     a = register("Alice", "Alice 林")
+    run([*server,"reissue","Alice"],env=env,success=False)
     b = register("b.ob_-1", "小波")
     c = register("Carol", "Carol")
     new("reuse")("activate", "Alice", "--code-file", work / "Alice.code", success=False)
@@ -74,6 +85,7 @@ def exercise(work, env, server, chat, url, restart):
     b("block", blocked)
     assert not b("history", blocked)
     c("send", blocked, "No more", success=False)
+    c("dm","b.ob_-1","Try again",success=False)
     print("PASS  private requests, unread counts, backlog, shared room and blocking", flush=True)
 
     group = a("group", "Orbit")
@@ -99,7 +111,8 @@ def exercise(work, env, server, chat, url, restart):
     a("transfer", group, "Carol")
     a("dissolve", group, success=False)
     c("rename", group, "星际")
-    assert "@Carol\tCarol\towner" in b("members", group)
+    c("profile", "Captain")
+    assert "@Carol\tCaptain\towner" in b("members", group)
     c("send", group, "Third orbit")
     log = b("history", group)
     assert log.endswith("Third orbit") and "Second orbit" in log and "Between visits" not in log
@@ -115,6 +128,10 @@ def exercise(work, env, server, chat, url, restart):
     device = a("approve", code)
     a("approve", code, success=False)
     assert device in a("devices") and "Laptop" in linked("devices")
+    linked("profile", "Alice Moon")
+    assert "Alice Moon @Alice" in b("rooms")
+    a("sync")
+    assert "Alice Moon" in a("whoami")
     assert marker in linked("history", room)
     assert "Before joining" in linked("history", group)
     linked("send", room, "Laptop online")
@@ -170,8 +187,8 @@ def exercise(work, env, server, chat, url, restart):
     assert marker not in (work / "server.log").read_text()
     print("PASS  1 MiB UTF-8 boundary, PostgreSQL ciphertext and encrypted client files", flush=True)
 
-    from terminal import terminal_check
     terminal_check(replacement, b, room, restart)
+    terminal_rooms(register("Terry", "Terry"), b)
 
     from delivery import delivery_checks, many_devices
     delivery_checks(work, env, server, chat, b)

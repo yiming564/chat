@@ -163,6 +163,7 @@ async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
         Call::StageGrants(id, parts) => unit(app.stage(s, id, &parts).await?),
         Call::Profile(profile) => unit(app.profile(s, *profile).await?),
         Call::Lookup(name) => pack(app.lookup(&name).await?),
+        Call::Profiles(ids) => pack(app.profiles(ids).await?),
         Call::Inventory => pack(app.inventory(s).await?),
         Call::Refill(keys) => unit(app.refill(s, keys).await?),
         Call::Claim(room, devices) => pack(app.claim(s, room, devices).await?),
@@ -271,5 +272,34 @@ pub async fn serve(app: App, listen: SocketAddr) -> Result<()> {
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await?;
+    Ok(())
+}
+
+pub async fn check(listen: SocketAddr) -> Result<()> {
+    use http_body_util::{BodyExt, Empty, Limited};
+    use hyper::{Request, client::conn::http1};
+    use hyper_util::rt::TokioIo;
+    let stream = tokio::net::TcpStream::connect(listen).await?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    tokio::spawn(connection);
+    let request = Request::get("/healthz")
+        .header(header::HOST, listen.to_string())
+        .body(Empty::<body::Bytes>::new())?;
+    let response = sender.send_request(request).await?;
+    ensure!(
+        response.status() == StatusCode::OK
+            && response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|v| v == MEDIA),
+        "relay is not ready"
+    );
+    let bytes = Limited::new(response.into_body(), 64)
+        .collect()
+        .await
+        .map_err(|_| anyhow::anyhow!("invalid readiness response"))?
+        .to_bytes();
+    ensure!(bytes == pack(PROTOCOL), "unexpected relay version");
+    println!("{PROTOCOL} ready");
     Ok(())
 }

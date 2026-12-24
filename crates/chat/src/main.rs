@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 #[derive(Parser)]
 #[command(
     name = "chat",
+    version,
     about = "Encrypted terminal messenger. Without a command, open the TUI.",
     after_help = "First use: chat --server https://chat.example.org activate USER\nEach device needs its own directory. This experimental protocol has not been audited."
 )]
@@ -303,7 +304,11 @@ async fn main() -> Result<()> {
         }
         other => other,
     };
-    let mut c = Client::open(&dir, password.as_bytes(), opts.ca.as_deref()).await?;
+    let mut c = if matches!(command, Command::History { offline: true, .. }) {
+        Client::open_offline(&dir, password.as_bytes(), opts.ca.as_deref()).await?
+    } else {
+        Client::open(&dir, password.as_bytes(), opts.ca.as_deref()).await?
+    };
     match command {
         Command::PairCode { renew } => {
             let code = if renew {
@@ -401,7 +406,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             }
         }
         Command::Members { room } => {
-            c.sync().await?;
+            c.refresh_members(room).await?;
             let r = c.room(room)?;
             for id in r.members.keys().chain(r.invitations.keys()) {
                 let role = if r.invitations.contains_key(id) {

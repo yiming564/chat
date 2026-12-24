@@ -293,11 +293,22 @@ impl Api {
             .max_message_size(Some(256))
             .max_frame_size(Some(256));
         let connector = self.transport.tls.clone().map(Connector::Rustls);
-        let (mut socket, _) = timeout(
+        let connected = timeout(
             Duration::from_secs(12),
             connect_async_tls_with_config(request, Some(config), true, connector),
         )
-        .await??;
+        .await?;
+        if let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = &connected
+            && response.status().as_u16() == 401
+        {
+            // The Valkey session may have disappeared during a restart.
+            // Leave a credential already refreshed by HTTP in place.
+            let mut access = self.access.lock().await;
+            if access.as_ref().is_some_and(|a| a.token == token) {
+                *access = None;
+            }
+        }
+        let (mut socket, _) = connected?;
         tx.send(Notification::Connected).await?;
         while let Some(message) = timeout(Duration::from_secs(60), socket.next()).await? {
             match message? {

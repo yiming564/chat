@@ -344,6 +344,73 @@ mod tests {
     use super::*;
     use crate::{now, pack, unpack};
     #[test]
+    fn sending_period_boundaries_and_unknown_content() -> Result<()> {
+        let owner = Id::new();
+        let room = Room {
+            id: Id::new(),
+            kind: crate::room::RoomType::Group,
+            owner,
+            title: "test".into(),
+            members: std::collections::BTreeMap::from([(owner, random().into())]),
+            invitations: Default::default(),
+            closed: false,
+            head: random().into(),
+            revision: 1,
+        };
+        let roster = random().into();
+        let created = now();
+        let binding = Binding {
+            id: Id::new(),
+            room: room.id,
+            room_head: room.head,
+            actor: Actor {
+                user: owner,
+                device: Id::new(),
+                head: random().into(),
+            },
+            roster,
+            created,
+        };
+        let mut period = Distribution::new(binding);
+        let archive = KemKey::random();
+        period.add_account(owner, random().into(), &archive.public()?)?;
+        let (mut sender, parts) = period.finish(&SigningKey::random())?;
+        assert!(sender.current(&room, roster, created + ROTATE_SECS - 1));
+        assert!(!sender.current(&room, roster, created + ROTATE_SECS));
+        assert!(!sender.current(&room, random().into(), created));
+        assert!(!sender.current(
+            &Room {
+                head: random().into(),
+                ..room.clone()
+            },
+            roster,
+            created
+        ));
+        assert!(!sender.current(
+            &Room {
+                closed: true,
+                ..room.clone()
+            },
+            roster,
+            created
+        ));
+        let future = Content {
+            r#type: 42,
+            body: vec![255].into(),
+        };
+        let packet = sender.encrypt(Id::new(), created, &future)?;
+        let mut receiver =
+            Receiver::new(sender.certificate.clone(), owner, &archive, &parts[0], None)?;
+        assert_eq!(
+            receiver.decrypt(&packet)?.display()?,
+            "[unsupported message type]"
+        );
+        sender.index = ROTATE_AFTER;
+        assert!(!sender.current(&room, roster, created));
+        Ok(())
+    }
+
+    #[test]
     fn one_ciphertext_live_and_backup() -> Result<()> {
         let alice = LocalKeys::fresh();
         let bob = LocalKeys::fresh();
