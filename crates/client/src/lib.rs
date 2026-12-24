@@ -69,8 +69,13 @@ impl Client {
             }
         };
         let storage_key = local_key(&master, &header);
-        let state: State = storage_key.open(&tagged("local-state", &header), &sealed)?;
+        let mut state: State = storage_key.open(&tagged("local-state", &header), &sealed)?;
         ensure!(state.keys.id == header.device, "profile mismatch");
+        let migrate = state.timeline.is_none();
+        if migrate {
+            store.index_legacy(&storage_key, &mut state)?;
+        }
+        let refresh = newer.is_some();
         if let Some(vault) = newer {
             ensure!(
                 state
@@ -80,6 +85,8 @@ impl Client {
                 "account identity changed"
             );
             header.slot = vault.slot;
+        }
+        if migrate || refresh {
             store.save(&header, &storage_key, &state)?;
         }
         let api = Api::device(transport, &state.keys, &header.slot.kdf);
@@ -158,7 +165,7 @@ impl Client {
                 .iter()
                 .rev()
                 .take_while(|(n, _)| *n > read)
-                .filter(|(_, user)| *user != self.user())
+                .filter(|(n, user)| *user != self.user() && !self.recalled(*n))
                 .count()
         })
     }
@@ -170,6 +177,62 @@ impl Client {
         }
         Ok(())
     }
+    pub fn recalled(&self, position: u64) -> bool {
+        self.state
+            .timeline
+            .as_ref()
+            .is_some_and(|t| t.recalled.contains(&position))
+    }
+
+    fn position(&self, id: Id) -> Option<u64> {
+        self.state.timeline.as_ref()?.positions.get(&id).copied()
+    }
+
+    fn sender(&self, room: Id, position: u64) -> Option<Id> {
+        let entries = self.state.index.get(&room)?;
+        let i = entries.binary_search_by_key(&position, |e| e.0).ok()?;
+        Some(entries[i].1)
+    }
+
+    /// Resolve only an earlier, locally delivered message in this room.
+    pub fn quoted(&self, reply: &Line) -> Result<Option<Line>> {
+        let Some(id) = reply.reply_to else {
+            return Ok(None);
+        };
+        let Some(pos) = self.position(id).filter(|p| *p < reply.position) else {
+            return Ok(None);
+        };
+        let Some(sender) = self.sender(reply.room, pos) else {
+            return Ok(None);
+        };
+        let target = self.read_indexed(reply.room, pos, sender)?;
+        ensure!(target.id == id, "history index mismatch");
+        Ok(Some(target))
+    }
+
+    pub fn message(&self, room: Id, position: u64) -> Result<Line> {
+        let sender = self
+            .sender(room, position)
+            .context("unknown message position in this room")?;
+        self.read_indexed(room, position, sender)
+    }
+
+    fn read_indexed(&self, room: Id, position: u64, sender: Id) -> Result<Line> {
+        let mut line = self.store.read_line(&self.storage_key, position)?;
+        ensure!(
+            line.position == position
+                && line.room == room
+                && line.user == sender
+                && self.position(line.id) == Some(position),
+            "history index mismatch"
+        );
+        if self.recalled(position) {
+            line.content = message::Content::recall(line.id);
+            line.reply_to = None;
+        }
+        Ok(line)
+    }
+
     pub fn history_len(&self, room: Id) -> usize {
         self.state.index.get(&room).map_or(0, Vec::len)
     }
@@ -181,14 +244,7 @@ impl Client {
         let end = index.len().saturating_sub(offset);
         index[end.saturating_sub(limit)..end]
             .iter()
-            .map(|(position, user)| {
-                let line = self.store.read_line(&self.storage_key, *position)?;
-                ensure!(
-                    line.position == *position && line.room == room && line.user == *user,
-                    "history index mismatch"
-                );
-                Ok(line)
-            })
+            .map(|&(position, user)| self.read_indexed(room, position, user))
             .collect()
     }
 }

@@ -82,6 +82,11 @@ enum Command {
     Recover(NewDevice),
     #[command(about = tr("List locally enrolled accounts without unlocking them.", "列出本地账号，无需解锁。"))]
     Accounts,
+    #[command(about = tr("Remove this local account, including cached history and pending sends.", "移除本机账号、缓存历史和待发消息。"))]
+    Logout {
+        #[arg(long, help = tr("Skip typing the selected @username to confirm.", "无需输入选中的 @username 确认。"))]
+        yes: bool,
+    },
     #[command(about = tr("Revoke another device and rotate its archive access.", "撤销其他设备并轮换归档密钥。"))]
     Revoke { device: Id },
     #[command(about = tr("List active account devices.", "列出当前账号的活跃设备。"))]
@@ -135,9 +140,13 @@ enum Command {
     Rename { room: Id, name: String },
     #[command(about = tr("Close the group for everyone.", "解散群组。"))]
     Dissolve { room: Id },
+    #[command(about = tr("Recall one of your own messages in a room.", "撤回自己在房间内发送的消息。"))]
+    Recall { room: Id, position: u64 },
     #[command(about = tr("Send text. With no text argument, read up to 1 MiB from stdin.", "发送文本。若省略文本参数，则从标准输入读取最多 1 MiB。"))]
     Send {
         room: Id,
+        #[arg(long, help = tr("Reply to this local message number.", "回复本机指定编号的消息。"))]
+        reply_to: Option<u64>,
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
     },
@@ -148,9 +157,16 @@ enum Command {
         #[arg(help = tr("Suppress inline previews, including for recognized images.", "按普通文件发送，关闭图片预览。"))]
         #[arg(long)]
         as_file: bool,
+        #[arg(long, help = tr("Reply to this local message number.", "回复本机指定编号的消息。"))]
+        reply_to: Option<u64>,
     },
     #[command(about = tr("Upload a verified image with an encrypted thumbnail.", "上传可解码的图片及其加密缩略图。"))]
-    SendImage { room: Id, path: PathBuf },
+    SendImage {
+        room: Id,
+        path: PathBuf,
+        #[arg(long, help = tr("Reply to this local message number.", "回复本机指定编号的消息。"))]
+        reply_to: Option<u64>,
+    },
     #[command(about = tr("Save a file or image from a history position. Never overwrite an existing path.", "按历史消息编号保存文件或图片，禁止覆盖已有文件。"))]
     Download {
         room: Id,
@@ -413,6 +429,26 @@ async fn start(mut opts: Options) -> Result<()> {
     }
     let info = select_profile(&root, opts.server.as_deref(), opts.account.as_deref())?
         .context("no local account. Run chat register or chat login USER")?;
+    if let Command::Logout { yes } = command {
+        let handle = format!("@{}", info.username);
+        if !yes {
+            let answer = prompt(&trf!(
+                "Remove local history and pending sends on {}. Type {handle} to confirm",
+                "将移除 {} 对应的本机历史与待发消息。输入 {handle} 确认",
+                info.server
+            ))?;
+            ensure!(answer == handle, "logout cancelled");
+        }
+        info.logout(&root)?;
+        println!(
+            "{}",
+            trf!(
+                "Logged out {handle} on this machine",
+                "已在本机登出 {handle}"
+            )
+        );
+        return Ok(());
+    }
     let dir = info.directory;
     let password = secret(pw_file, tr("Account password: ", "账号密码："), false)?;
     let mut c = if matches!(command, Command::History { offline: true, .. }) {
@@ -536,16 +572,25 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             room,
             path,
             as_file,
+            reply_to,
         } => {
             let kind = if as_file {
                 FileKind::File
             } else {
                 FileKind::Auto
             };
-            println!("{}", c.send_file(room, &path, kind).await?);
+            println!("{}", c.send_file_reply(room, &path, kind, reply_to).await?);
         }
-        Command::SendImage { room, path } => {
-            println!("{}", c.send_file(room, &path, FileKind::Image).await?)
+        Command::SendImage {
+            room,
+            path,
+            reply_to,
+        } => {
+            println!(
+                "{}",
+                c.send_file_reply(room, &path, FileKind::Image, reply_to)
+                    .await?
+            )
         }
         Command::Download {
             room,
@@ -556,7 +601,15 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             let n = c.download(room, position, &destination).await?;
             println!("{}", trf!("Saved {n} bytes", "已保存 {n} 字节"));
         }
-        Command::Send { room, text } => println!("{}", c.send(room, &read_text(text)?).await?),
+        Command::Send {
+            room,
+            text,
+            reply_to,
+        } => println!("{}", c.send_text(room, &read_text(text)?, reply_to).await?),
+        Command::Recall { room, position } => {
+            c.recall(room, position).await?;
+            println!("{}", trf!("Recalled #{position}", "已撤回 #{position}"));
+        }
         Command::History {
             room,
             offset,
@@ -567,11 +620,23 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
                 c.sync().await?;
             }
             for line in c.history(room, offset, limit)? {
+                let reply = if line.reply_to.is_some() {
+                    c.quoted(&line)?.map_or_else(
+                        || tr("↪ [unavailable] ", "↪ [不可见] ").into(),
+                        |target| format!("↪ #{} {} ", target.position, c.handle(target.user)),
+                    )
+                } else {
+                    String::new()
+                };
                 println!(
-                    "{}\t{}\t{}",
+                    "{}\t{}\t{reply}{}",
                     line.position,
                     c.handle(line.user),
-                    clean(&line.content.display()?).replace('\n', "\n\t\t")
+                    if c.recalled(line.position) {
+                        tr("[recalled]", "[已撤回]").into()
+                    } else {
+                        clean(&line.content.display()?).replace('\n', "\n\t\t")
+                    }
                 );
             }
             if offset == 0 && limit > 0 {

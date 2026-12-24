@@ -58,8 +58,26 @@ impl Client {
     }
 
     pub async fn send(&mut self, id: Id, text: &str) -> Result<Id> {
-        self.send_content(id, Id::new(), Content::text(text)?, None)
+        self.send_text(id, text, None).await
+    }
+
+    pub async fn send_text(&mut self, room: Id, text: &str, reply: Option<u64>) -> Result<Id> {
+        let content = Content::text(text)?;
+        self.sync().await?;
+        self.send_content(room, Id::new(), content, reply, None)
             .await
+    }
+
+    pub async fn recall(&mut self, room: Id, position: u64) -> Result<()> {
+        self.sync().await?;
+        let target = self.message(room, position)?;
+        ensure!(
+            target.user == self.user(),
+            "you can only recall your own messages"
+        );
+        self.send_content(room, Id::new(), Content::recall(target.id), None, None)
+            .await?;
+        Ok(())
     }
 
     pub(crate) async fn send_content(
@@ -67,9 +85,22 @@ impl Client {
         id: Id,
         message: Id,
         content: Content,
+        reply: Option<u64>,
         prepared: Option<crate::attachments::Prepared>,
     ) -> Result<Id> {
-        self.sync().await?;
+        let content = if let Some(pos) = reply {
+            let target = self.message(id, pos)?;
+            ensure!(!self.recalled(pos), "message already recalled");
+            content.replying_to(target.id)?
+        } else {
+            if let Some(target) = content.recall_target()? {
+                ensure!(
+                    self.position(target).is_some_and(|p| !self.recalled(p)),
+                    "message already recalled"
+                );
+            }
+            content
+        };
         let room = self.room(id)?.clone();
         ensure!(
             room.can_send(self.user()),

@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+### Added
+
+- Encrypted replies and sender-only recalls in private and group rooms. Recall hides delivered content in updated clients. Encrypted backups and downloaded copies remain.
+- Local logout removes one selected profile, including pending sends. Remote device revocation is a separate operation.
+
+### Changed
+
+- Existing profiles build a message index on first unlock. Older binaries cannot reopen upgraded local data. There is no server database migration.
+
 ## 0.3.1 - 2026-12-24
 
 ### Fixed

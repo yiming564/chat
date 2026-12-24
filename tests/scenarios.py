@@ -210,3 +210,47 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     from delivery import delivery_checks, many_devices
     delivery_checks(work, env, server, chat, b)
     many_devices(work, env, server, chat, url, b)
+
+
+def message_actions(work, env, chat, url):
+    """Each account has its own inbox positions. Wire references use message IDs."""
+    ada = Device(work, env, chat, url, "actions-ada")
+    bo = Device(work, env, chat, url, "actions-bo")
+    ada.register("ActionAda")
+    bo.register("ActionBo")
+    private = ada("group", "Another room")
+    ada("send", private, "Unrelated")
+    room = ada("dm", "ActionBo", "Original")
+    bo("accept", room)
+    assert bo("history", room).startswith("1\t")
+    bo("send", room, "--reply-to", "1", "Answer")
+    assert "↪ #2 @ActionAda Answer" in ada("history", room)
+    ada("recall", room, "3", success=False)
+    ada("recall", private, "2", success=False)
+    original = work / "example.txt"
+    original.write_text("Attachment")
+    ada("send-file", room, original, "--reply-to", "3")
+    assert "↪ #2 @ActionBo" in bo("history", room)
+    bo("download", room, "3", work / "before-recall")
+    assert (work / "before-recall").read_bytes() == original.read_bytes()
+    ada("recall", room, "2")
+    ada("recall", room, "2", success=False)
+    ada("recall", room, "4")
+    log = bo("history", room)
+    assert "Original" not in log and "example.txt" not in log
+    assert log.count("[recalled]") == 2 and len(log.splitlines()) == 3
+    assert "↪ #1 @ActionAda Answer" in log
+    bo("download", room, "3", work / "after-recall", success=False)
+    assert not (work / "after-recall").exists()
+    restored = Device(work, env, chat, url, "actions-new", bo.password)
+    restored("login", "ActionBo")
+    assert restored("history", room, "--offline") == log
+    # A second account in the same data root must survive offline logout.
+    restored("login", "ActionAda", password=ada.password)
+    restored("--account", "ActionBo", "logout", data=b"no\n", success=False)
+    assert "@ActionBo" in restored("accounts")
+    restored("--account", "ActionBo", "logout", "--yes")
+    assert "@ActionBo" not in restored("accounts") and "@ActionAda" in restored("accounts")
+    assert len(list(restored.directory.rglob("device.vault"))) == 1
+    assert bo("history", room, "--offline") == log
+    print("PASS  replies across distinct inboxes, recall ownership, restore, download and local logout", flush=True)

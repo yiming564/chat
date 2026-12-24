@@ -119,6 +119,11 @@ fn translate_error(s: &str) -> String {
         "password session expired" => "登录会话已过期",
         "set --dir for the device" => "请使用 --dir 指定本地存储目录",
         "input closed" => "输入已关闭",
+        "logout cancelled" => "已取消登出",
+        "profile changed" => "本机账号已更改，请重新选择",
+        "you can only recall your own messages" => "只能撤回自己发送的消息",
+        "message already recalled" => "消息已撤回",
+        "history index mismatch" | "incomplete legacy history" => "本机历史索引不一致",
         "this profile is already open" => "此账号已在另一个进程中打开",
         "no local account. Run chat register or chat login USER" => {
             "没有本地账号，请运行 chat register 或 chat login USER"

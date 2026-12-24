@@ -24,6 +24,7 @@
 - [首版实施计划](plans/messaging.md)记录原始阶段成果和验证情况。
 - [终端注册登录和附件](plans/terminal.md)记录注册、文件分享、终端交互和截图进展。
 - [原件预览与跨平台发布](plans/reader.md)记录附件阅读器和各平台程序包的进展。
+- [消息操作与终端设计](plans/interaction.md)记录选择、加密引用、本地登出、Markdown 与主题。
 
 ## 实施变更
 

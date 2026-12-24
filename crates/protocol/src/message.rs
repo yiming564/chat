@@ -124,6 +124,12 @@ pub struct Encrypted {
 
 pub type Packet = Signed<Encrypted>;
 
+// References live inside the signed, encrypted payload. A position in one
+// account's inbox is never meaningful to another account.
+pub const TEXT: u16 = 1;
+pub const REPLY: u16 = 4;
+pub const RECALL: u16 = 5;
+
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Content {
     #[n(0)]
@@ -139,14 +145,60 @@ impl Content {
             "text must be 1 byte to 1 MiB"
         );
         Ok(Self {
-            r#type: 1,
+            r#type: TEXT,
             body: value.as_bytes().to_vec().into(),
         })
     }
+    pub fn replying_to(self, target: Id) -> Result<Self> {
+        ensure!(self.can_reply(), "invalid reply body");
+        Ok(Self {
+            r#type: REPLY,
+            body: crate::pack((target, self)).into(),
+        })
+    }
+
+    fn can_reply(&self) -> bool {
+        matches!(
+            self.r#type,
+            TEXT | crate::attachment::FILE | crate::attachment::IMAGE
+        )
+    }
+
+    pub fn recall(target: Id) -> Self {
+        Self {
+            r#type: RECALL,
+            body: crate::pack(target).into(),
+        }
+    }
+
+    pub fn recall_target(&self) -> Result<Option<Id>> {
+        (self.r#type == RECALL)
+            .then(|| crate::unpack(&self.body))
+            .transpose()
+    }
+
+    pub fn reply(&self) -> Result<Option<(Id, Self)>> {
+        if self.r#type != REPLY {
+            return Ok(None);
+        }
+        // One CBOR pair with a UUID and one ordinary, non-nested payload.
+        ensure!(self.body.len() <= MAX_TEXT + 32, "reply is too large");
+        let (id, body): (Id, Self) = crate::unpack(&self.body)?;
+        ensure!(body.can_reply(), "invalid reply body");
+        Ok(Some((id, body)))
+    }
+
     pub fn display(&self) -> Result<std::borrow::Cow<'_, str>> {
+        if let Some((_, inner)) = self.reply()? {
+            return Ok(inner.display()?.into_owned().into());
+        }
         ensure!(self.body.len() <= MAX_TEXT, "message is too large");
         match self.r#type {
-            1 => {
+            RECALL => {
+                self.recall_target()?;
+                Ok("[recalled]".into())
+            }
+            TEXT => {
                 ensure!(!self.body.is_empty(), "empty text");
                 Ok(std::str::from_utf8(&self.body)?.into())
             }
@@ -410,6 +462,16 @@ mod tests {
             receiver.decrypt(&packet)?.display()?,
             "[unsupported message type]"
         );
+        // A reference must still fit the packet limit at the text boundary.
+        let target = packet.body.header.id;
+        let reply = Content::text(&"a".repeat(MAX_TEXT))?.replying_to(target)?;
+        assert!(reply.clone().replying_to(target).is_err());
+        assert!(Content::recall(target).replying_to(target).is_err());
+        let packet = sender.encrypt(Id::new(), created, &reply)?;
+        let (id, inner) = receiver.decrypt(&packet)?.reply()?.unwrap();
+        assert_eq!((id, inner.body.len()), (target, MAX_TEXT));
+        let packet = sender.encrypt(Id::new(), created, &Content::recall(target))?;
+        assert_eq!(receiver.decrypt(&packet)?.recall_target()?, Some(target));
         sender.index = ROTATE_AFTER;
         assert!(!sender.current(&room, roster, created));
         Ok(())

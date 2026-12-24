@@ -54,6 +54,14 @@ Content type `1` is UTF-8 text, `2` is a file and `3` is an image. The [attachme
 
 Use one AES-256-GCM ciphertext per 2 MiB chunk. Bind the file coordinates and ordinal as associated data, including for the single empty chunk in an empty file. Compute SHA-512 over each encoded ciphertext, then hash the ordered list with the upload coordinates and the `attachment-digests` domain. The service stores the chunks and verifies the upload commitment when posting the message. The recipient checks the signature, manifest, each AEAD tag and the aggregate digest. Only then publish a new destination file. See [ADR-0007](../adrs/0007-encrypted-attachments.md) for retry and access rules.
 
+## Replies and recalls
+
+Payload type `4` wraps a canonical CBOR pair of a target message UUID and one ordinary content value (type `1`, `2` or `3`). Resolve the target only from an earlier delivery to this account in the same room. Never send the original author's text as a quote. Readers with no access to that delivery see an unavailable reference.
+
+Type `5` contains the target UUID. Use the same Sender Key chain and authenticated sender as any other message. Only a prior message by the same account in the same room can be recalled. Ignore other targets. Consume the delivery and advance the chain without adding a visible message or unread item. Active senders can recall without a time limit. Apply the placeholder to history, replies, previews and downloads, including after restoring the encrypted archive.
+
+The relay retains the original ciphertext, the recall event and any uploaded data. Already delivered copies may remain readable, including in the encrypted local cache. Older clients cannot enforce recalls. Upgrading a local profile indexes the authenticated history once and changes its encrypted state format. Do not reopen it with an older client.
+
 ## Receiving
 
 The TUI receives CBOR update hints over a WebSocket authenticated at upgrade. Keep tokens out of URLs. Close expired or revoked connections. Pull with HTTP after connection, reconnection and notifications. CLI commands only need HTTP. A missed hint must not lose a message or advance a cursor.

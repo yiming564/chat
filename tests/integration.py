@@ -173,7 +173,7 @@ def server_checks(env, server, url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
-    parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service from the original v0.1.0 or v0.2.0 binaries")
+    parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service from earlier release binaries")
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
@@ -182,6 +182,7 @@ def main():
     parser.add_argument("--nginx-image", help="Run the TLS checks with this NGINX image")
     parser.add_argument("--hosted-unit", action="store_true", help="Run the systemd service in hosted CI")
     parser.add_argument("--large", action="store_true", help="Transfer and verify an entire 1 GiB file")
+    parser.add_argument("--actions", action="store_true", help="Check replies, recall and local logout")
     parser.add_argument("--files", action="store_true", help="Run attachment tests only")
     parser.add_argument("--capacity", action="store_true", help="Run the opt-in full 2,000-account test")
     parser.add_argument("--deployment", action="store_true", help="Check systemd and a disposable Compose project")
@@ -233,6 +234,10 @@ def main():
                 assert sql(env,"SELECT count(*) FROM messages") == "2"
                 print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
                 return
+            from scenarios import message_actions
+            if args.actions:
+                message_actions(work, env, args.bin_dir / "chat", url)
+                return
             from terminal import onboarding, interactions
             if args.onboarding:
                 onboarding(work, env, args.bin_dir / "chat", url)
@@ -254,6 +259,7 @@ def main():
                 onboarding(work, env, args.bin_dir / "chat", url)
                 interactions(work, env, args.bin_dir / "chat", url)
                 if not args.terminal_only:
+                    message_actions(work, env, args.bin_dir / "chat", url)
                     attachment_checks(work, env, args.bin_dir / "chat", url)
             if args.tls or args.nginx_image:
                 from https import secure_checks

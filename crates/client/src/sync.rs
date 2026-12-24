@@ -223,7 +223,8 @@ impl Client {
         );
         let packet = delivery.packet;
         ensure!(
-            !self.state.seen.contains(&packet.body.header.id),
+            self.position(packet.body.header.id).is_none()
+                && !self.state.controls.contains(&packet.body.header.id),
             "message already delivered"
         );
         let period = packet.body.header.period;
@@ -297,6 +298,10 @@ impl Client {
         };
         let content = receiver.decrypt(&packet)?;
         let binding = &receiver.certificate.body.binding;
+        let (reply_to, content) = match content.reply()? {
+            Some((id, inner)) => (Some(id), inner),
+            None => (None, content),
+        };
         let line = Line {
             id: packet.body.header.id,
             room: binding.room,
@@ -304,8 +309,9 @@ impl Client {
             position: delivery.position,
             sent: packet.body.header.sent,
             content,
+            reply_to,
         };
-        self.store.write_line(&self.storage_key, &line)?;
+        self.record(&line)?;
         if let Some((pairs, prekeys)) = staged {
             self.state.sessions = pairs;
             self.state.prekeys = prekeys;
@@ -317,13 +323,37 @@ impl Client {
             });
         }
         self.state.receivers.insert(period, receiver);
-        self.state
-            .index
-            .entry(line.room)
-            .or_default()
-            .push((line.position, line.user));
-        self.state.seen.insert(line.id);
         self.state.cursor = line.position;
+        Ok(())
+    }
+
+    fn record(&mut self, line: &Line) -> Result<()> {
+        if let Some(target) = line.content.recall_target()? {
+            // The author's identity comes from the verified period. Ignore
+            // unavailable, cross-room or foreign targets without blocking sync.
+            if let Some(position) = self.position(target)
+                && self.sender(line.room, position) == Some(line.user)
+            {
+                self.state
+                    .timeline
+                    .get_or_insert_default()
+                    .recalled
+                    .insert(position);
+            }
+            self.state.controls.insert(line.id);
+        } else {
+            self.store.write_line(&self.storage_key, line)?;
+            self.state
+                .index
+                .entry(line.room)
+                .or_default()
+                .push((line.position, line.user));
+            self.state
+                .timeline
+                .get_or_insert_default()
+                .positions
+                .insert(line.id, line.position);
+        }
         Ok(())
     }
 

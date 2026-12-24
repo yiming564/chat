@@ -89,6 +89,16 @@ pub struct Line {
     pub sent: u64,
     #[n(5)]
     pub content: Content,
+    #[n(6)]
+    pub reply_to: Option<Id>,
+}
+
+#[derive(Default, Encode, Decode)]
+pub struct Timeline {
+    #[n(0)]
+    pub positions: BTreeMap<Id, u64>,
+    #[n(1)]
+    pub recalled: BTreeSet<u64>,
 }
 
 #[derive(Encode, Decode)]
@@ -116,7 +126,10 @@ pub struct State {
     #[n(10)]
     pub pending: Option<Outbox>,
     #[n(11)]
-    pub seen: BTreeSet<Id>,
+    pub controls: BTreeSet<Id>,
+    // Absent in 0.3.x profiles where field 11 tracked every message ID.
+    #[n(12)]
+    pub timeline: Option<Timeline>,
 }
 
 impl State {
@@ -133,7 +146,8 @@ impl State {
             cursor: 0,
             index: BTreeMap::new(),
             pending: None,
-            seen: BTreeSet::new(),
+            controls: BTreeSet::new(),
+            timeline: Some(Timeline::default()),
         }
     }
 }
@@ -218,6 +232,26 @@ impl Store {
         ensure!(record.header.version == 1, "unsupported profile version");
         Ok((record.header, record.state))
     }
+    pub fn index_legacy(&self, key: &Secret, state: &mut State) -> Result<()> {
+        let mut timeline = Timeline::default();
+        for (&room, entries) in &state.index {
+            for &(position, sender) in entries {
+                let row = self.read_line(key, position)?;
+                ensure!(
+                    row.position == position
+                        && row.room == room
+                        && row.user == sender
+                        && state.controls.remove(&row.id),
+                    "history index mismatch"
+                );
+                timeline.positions.insert(row.id, position);
+            }
+        }
+        ensure!(state.controls.is_empty(), "incomplete legacy history");
+        state.timeline = Some(timeline);
+        Ok(())
+    }
+
     pub fn save(&self, header: &Header, key: &Secret, state: &State) -> Result<()> {
         let sealed = key.seal(&tagged("local-state", header), state)?;
         atomic(
@@ -268,6 +302,7 @@ mod tests {
             position: 1,
             sent: now(),
             content: Content::text("confidential text")?,
+            reply_to: None,
         };
         store.write_line(&key, &line)?;
         assert_eq!(store.read_line(&key, 1)?.id, line.id);

@@ -1,9 +1,13 @@
 //! Each server and exact username gets its own independently locked device.
 //! Discovery reads the existing public header. No second account index or
 //! persistent default login is needed, even with multiple processes.
-use crate::{network::origin, store::Header};
+use crate::{
+    Client,
+    network::origin,
+    store::{Header, Store, sync_dir},
+};
 use anyhow::{Result, ensure};
-use chat_protocol::{crypto::hash, format_bytes, username};
+use chat_protocol::{Id, crypto::hash, format_bytes, username};
 use minicbor::Decoder;
 use std::{
     fs,
@@ -16,6 +20,7 @@ pub struct ProfileInfo {
     pub username: String,
     pub server: String,
     pub directory: PathBuf,
+    pub device: Id,
 }
 
 fn read_profile(dir: &Path) -> Result<ProfileInfo> {
@@ -32,7 +37,44 @@ fn read_profile(dir: &Path) -> Result<ProfileInfo> {
         server: origin(&header.server)?.to_string(),
         username: header.username,
         directory: dir.to_owned(),
+        device: header.device,
     })
+}
+
+impl ProfileInfo {
+    /// Local logout works offline. Do not follow a substituted directory or
+    /// remove a replacement login that appeared while confirmation was open.
+    pub fn logout(&self, root: &Path) -> Result<()> {
+        let path = profile_path(root, &self.server, &self.username)?;
+        ensure!(
+            path == self.directory && fs::symlink_metadata(&path)?.is_dir(),
+            "profile changed"
+        );
+        let lock = Store::lock(&path, false)?;
+        ensure!(read_profile(&path)? == *self, "profile changed");
+        // Move the entire managed profile out of discovery before releasing
+        // its lock. A concurrent new login gets a fresh directory.
+        let accounts = root.join("accounts");
+        let trash = tempfile::Builder::new()
+            .prefix(".logout-")
+            .tempdir_in(&accounts)?;
+        fs::rename(path, trash.path().join("profile"))?;
+        drop(lock);
+        trash.close()?;
+        sync_dir(&accounts)?;
+        Ok(())
+    }
+}
+
+impl Client {
+    pub fn profile(&self) -> ProfileInfo {
+        ProfileInfo {
+            username: self.username().to_owned(),
+            server: self.server().to_owned(),
+            directory: self.store.directory().to_owned(),
+            device: self.device(),
+        }
+    }
 }
 
 pub fn profiles(root: &Path) -> Result<Vec<ProfileInfo>> {

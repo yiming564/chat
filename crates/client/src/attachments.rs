@@ -191,6 +191,16 @@ impl Client {
     }
 
     pub async fn send_file(&mut self, room: Id, path: &Path, kind: FileKind) -> Result<Id> {
+        self.send_file_reply(room, path, kind, None).await
+    }
+
+    pub async fn send_file_reply(
+        &mut self,
+        room: Id,
+        path: &Path,
+        kind: FileKind,
+        reply: Option<u64>,
+    ) -> Result<Id> {
         self.sync().await?;
         ensure!(
             self.room(room)?.can_send(self.user()),
@@ -211,7 +221,7 @@ impl Client {
             prepare(&path, &dir, room, message, kind, max, progress)
         })
         .await??;
-        self.send_content(room, message, content, Some(prepared))
+        self.send_content(room, message, content, reply, Some(prepared))
             .await
     }
 
@@ -253,19 +263,7 @@ impl Client {
     }
 
     pub async fn download(&self, room: Id, position: u64, dest: &Path) -> Result<u64> {
-        let entries = self
-            .state
-            .index
-            .get(&room)
-            .context("room has no messages")?;
-        let item = entries
-            .binary_search_by_key(&position, |e| e.0)
-            .map_err(|_| anyhow::anyhow!("unknown message position in this room"))?;
-        let row = self.store.read_line(&self.storage_key, position)?;
-        ensure!(
-            row.position == position && row.room == room && row.user == entries[item].1,
-            "history index mismatch"
-        );
+        let row = self.message(room, position)?;
         let original = Original::from_line(&row)?.context("select a file or image")?;
         ensure!(
             !dest.try_exists()?,
