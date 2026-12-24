@@ -13,9 +13,9 @@
 | [0003 — 混合密码套件与归档](0003-hybrid-messaging.md) | 0.1.0 | |
 | [0004 — 成员关系和投递](0004-membership-and-delivery.md) | 0.1.0 | |
 | [0005 — 服务端和终端技术栈](0005-service-and-terminal.md) | 0.1.0 | [0008](0008-terminal-interaction.md) |
-| [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 尚未发布 | |
-| [0007 — 加密附件](0007-encrypted-attachments.md) | 尚未发布 | |
-| [0008 — 终端本地化与图片协议协商](0008-terminal-interaction.md) | 尚未发布 | |
+| [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 0.2.0 | |
+| [0007 — 加密附件](0007-encrypted-attachments.md) | 0.2.0 | |
+| [0008 — 终端本地化与图片协议协商](0008-terminal-interaction.md) | 0.2.0 | |
 
 ## 记录决策
 
