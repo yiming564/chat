@@ -34,13 +34,14 @@ python3 tests/integration.py --image chatd:local --deployment
 
 使用 `--onboarding`、`--terminal-only`、`--server-only` 或 `--files` 缩小[联调套件](../../tests/integration.py)的范围。终端测试使用真实二进制和伪终端，协商图形能力，检查 Kitty 像素与占位、iTerm2 和 Sixel 序列以及 Unicode 降级。SMTP 邮件投递至临时回环收件箱。结果和限制见[验证记录](plans/terminal.md#验证)。
 
-三项额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。
+以下额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。使用 0.2.0 程序时，测试会重开已有账号目录，读取旧图片并与旧客户端交换消息。
 
 ```sh
 cargo build --workspace --release --locked
 python3 tests/integration.py --bin-dir target/release --capacity
 python3 tests/integration.py --bin-dir target/release --large
 python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.2.0/bin
 ```
 
 常规套件中的[协议容量测试](../../crates/protocol/tests/capacity.rs)逐个验证所有接收者能解密同一条消息。完整 `--capacity` 测试通过邮箱验证注册 2,001 个账号，将 2,000 个账号加入同一房间并检查超员拒绝。两条实际消息共享一个周期，生成 4,000 条有序投递。延迟同步的客户端会验证全部历史。测试约需十分钟，衡量顺序注册和分发能力，未模拟并发登录。

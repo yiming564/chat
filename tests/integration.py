@@ -173,7 +173,7 @@ def server_checks(env, server, url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
-    parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service with the original v0.1.0 binaries")
+    parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service from the original v0.1.0 or v0.2.0 binaries")
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")

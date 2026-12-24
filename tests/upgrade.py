@@ -8,7 +8,10 @@ from scenarios import Device, secret
 
 def check(work, env, old, server, chat):
     legacy = [old / "chatd"]
-    assert "0.1.0" in run([*legacy, "--version"], env=env)
+    version = run([*legacy, "--version"], env=env).split()[-1]
+    if version == "0.2.0":
+        return existing_accounts(work, env, old, server, chat)
+    assert version == "0.1.0"
     run([*legacy, "migrate"], env=env)
     with contextlib.ExitStack() as stack:
         endpoint, _ = start(work, env, legacy, stack)
@@ -47,3 +50,42 @@ def check(work, env, old, server, chat):
         current("dm", "Unused")
         assert "request" in new("rooms")
     print("PASS  v0.1.0 database, retained identity and history, inert reservations and untouched legacy directory", flush=True)
+
+
+def existing_accounts(work, env, old, server, chat):
+    """Reopen an original 0.2.0 profile and interoperate with an older peer."""
+    from attachments import png
+    from terminal import Terminal
+    legacy = [old / "chatd"]
+    run([*legacy, "migrate"], env=env)
+    with contextlib.ExitStack() as stack:
+        endpoint, _ = start(work, env, legacy, stack)
+        original = Device(work, env, old / "chat", endpoint, "account")
+        peer = Device(work, env, old / "chat", endpoint, "peer")
+        original.register("Rowan")
+        peer.register("Harper")
+        room = original("dm", "Harper", "Before the update")
+        peer("accept", room)
+        photo = work / "station-platform"
+        photo.write_bytes(png(640, 400))
+        peer("send-image", room, photo)
+        log = original("history", room)
+        assert "[image] PNG 640×400" in log
+        who = original("whoami")
+        devices = original("devices")
+    run([*server, "migrate"], env=env)
+    with contextlib.ExitStack() as stack:
+        endpoint, _ = start(work, env, server, stack)
+        current = Device(work, env, chat, endpoint, "account", original.password)
+        assert current("whoami") == who
+        assert current("devices") == devices
+        assert current("history", room, "--offline") == log
+        with contextlib.closing(Terminal(current, env=dict(env, CHAT_IMAGES="blocks"))) as term:
+            term.click("station-platform")
+            term.until("PNG 640×400 · Unicode blocks")
+            term.quit()
+        current("send", room, "Same device")
+        assert peer("history", room).endswith("Same device")
+        peer("send", room, "Old peer")
+        assert current("history", room).endswith("Old peer")
+    print("PASS  v0.2.0 profile, identity, old encrypted image, offline history and bidirectional delivery", flush=True)

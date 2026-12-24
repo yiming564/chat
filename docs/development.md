@@ -34,13 +34,14 @@ Use `--native` to run PostgreSQL and Valkey from existing local installations. U
 
 Use `--onboarding`, `--terminal-only`, `--server-only` or `--files` to narrow the [integration suite](../tests/integration.py). Terminal tests use real binaries and pseudo-terminals. They negotiate graphics, check Kitty pixel data and positions, inspect iTerm2 and Sixel sequences and verify Unicode fallback. SMTP delivers to a disposable loopback inbox. Check the [verification record](plans/terminal.md#verification) for results and limitations.
 
-Three larger checks run separately from CI. Run the upgrade check only if you have both original binaries in a separate directory. It starts a disposable 0.1.0 database, sends messages, migrates and checks identity continuity without reading the old client vault into the new client.
+These larger checks run separately from CI. Run the upgrade check only if you have both original binaries in a separate directory. It starts a disposable 0.1.0 database, sends messages, migrates and checks identity continuity without reading the old client vault into the new client. With 0.2.0 binaries the check reopens the existing profile, reads old images and exchanges messages with an older peer.
 
 ```sh
 cargo build --workspace --release --locked
 python3 tests/integration.py --bin-dir target/release --capacity
 python3 tests/integration.py --bin-dir target/release --large
 python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.2.0/bin
 ```
 
 The [protocol capacity test](../crates/protocol/tests/capacity.rs) in the regular suite checks decryption by every recipient. The full `--capacity` test registers 2,001 accounts through email verification, joins 2,000 to one room and checks that an extra member is refused. Two real messages share one period and generate 4,000 ordered deliveries. A reader that deferred synchronization verifies the entire history. This takes about ten minutes and measures sequential registration and fan-out. Concurrent logins are outside that measurement.

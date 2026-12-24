@@ -18,6 +18,7 @@ def link(env):
         corrupt_file = False
         lose_chunk = False
         chunks = 0
+        downloads = 0
         max_body = 0
         redirect = False
         before_post = None
@@ -41,6 +42,8 @@ def link(env):
             chunk = body.startswith(b"\x82\x18\x1e")
             if chunk:
                 control.chunks += 1
+            if body.startswith(b"\x82\x18\x1f"):
+                control.downloads += 1
             if post:
                 control.posts.append(body)
                 if control.before_post:

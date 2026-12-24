@@ -141,11 +141,19 @@ def large_transfer(work, env, chat):
         print(f"Uploaded 1 GiB in {sent-start:.2f}s with {control.chunks} parts", flush=True)
         log = b("history", room)
         assert "1073741824 bytes" in log
+        from terminal import Terminal
+        with contextlib.closing(Terminal(b)) as term:
+            term.click("one-gib.bin")
+            term.until("The preview limit is 64 MiB")
+            term.until("Save as")
+            assert control.downloads == 0
+            term.quit()
+        sent = time.monotonic()
         dest = work / "copy.bin"
         b("download", room, log.split("\t")[0], dest)
         downloaded = time.monotonic()
         with path.open("rb") as f, dest.open("rb") as g:
             assert hashlib.file_digest(f, "sha256").digest() == hashlib.file_digest(g, "sha256").digest()
-        assert control.chunks == 512 and control.max_body < 4 * 1024**2
+        assert control.chunks == control.downloads == 512 and control.max_body < 4 * 1024**2
         assert sql(env, "SELECT count(*) FROM attachment_chunks") == "512"
         print(f"PASS  1 GiB round trip, verified digest, {control.max_body} bytes max request, download {downloaded-sent:.2f}s, rejected 1 GiB + 1", flush=True)
