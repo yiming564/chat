@@ -73,6 +73,8 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Bilingual documentation | `python3 tests/docs.py` passed for 19 English and Simplified Chinese pairs, local links, headings, commands and the terminal preview. |
 | GitHub workflow | Actionlint 1.7.12 passed in a disposable container. The workflow pins third-party steps to verified commits and isolates package write permission. |
 | Profile update and offline behavior | Cross-device profile changes, private room titles and group member display names passed CLI integration checks. Explicit offline reads have no network unlock path. |
+| Release checks | Both binaries and the non-root image reported 0.1.0. The locked release build passed 20 regular tests. The optimized clients passed the native, Docker, hybrid TLS and Compose scenarios. |
+| `python3 tests/integration.py --bin-dir target/release --capacity` | Repeated the full 2,001-account scenario with optimized binaries. Both sends together took 1.64 s with the initial distribution. The cold reader synchronized in 1.28 s. The run took 554.40 s including 550 s of paced enrollment. The same room limit and database counts held. |
 
 ## Handoff
 

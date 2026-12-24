@@ -8,11 +8,11 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 
 | Decision | First release | Superseded by |
 | --- | --- | --- |
-| [0001 — Room encryption](0001-room-encryption.md) | Unreleased | |
-| [0002 — Account and device trust](0002-device-trust.md) | Unreleased | |
-| [0003 — Hybrid messaging suite and archive](0003-hybrid-messaging.md) | Unreleased | |
-| [0004 — Membership and delivery](0004-membership-and-delivery.md) | Unreleased | |
-| [0005 — Service and terminal stack](0005-service-and-terminal.md) | Unreleased | |
+| [0001 — Room encryption](0001-room-encryption.md) | 0.1.0 | |
+| [0002 — Account and device trust](0002-device-trust.md) | 0.1.0 | |
+| [0003 — Hybrid messaging suite and archive](0003-hybrid-messaging.md) | 0.1.0 | |
+| [0004 — Membership and delivery](0004-membership-and-delivery.md) | 0.1.0 | |
+| [0005 — Service and terminal stack](0005-service-and-terminal.md) | 0.1.0 | |
 
 ## Recording a decision
 

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-24
+
 ### Added
 
 - Agent instructions, a release workflow, and reusable templates for specifications, work plans, and architecture decisions.

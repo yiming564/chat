@@ -8,11 +8,11 @@
 
 | 决策 | 首次发布 | 后续替代决策 |
 | --- | --- | --- |
-| [0001 — 房间加密](0001-room-encryption.md) | 尚未发布 | |
-| [0002 — 账号和设备信任](0002-device-trust.md) | 尚未发布 | |
-| [0003 — 混合密码套件与归档](0003-hybrid-messaging.md) | 尚未发布 | |
-| [0004 — 成员关系和投递](0004-membership-and-delivery.md) | 尚未发布 | |
-| [0005 — 服务端和终端技术栈](0005-service-and-terminal.md) | 尚未发布 | |
+| [0001 — 房间加密](0001-room-encryption.md) | 0.1.0 | |
+| [0002 — 账号和设备信任](0002-device-trust.md) | 0.1.0 | |
+| [0003 — 混合密码套件与归档](0003-hybrid-messaging.md) | 0.1.0 | |
+| [0004 — 成员关系和投递](0004-membership-and-delivery.md) | 0.1.0 | |
+| [0005 — 服务端和终端技术栈](0005-service-and-terminal.md) | 0.1.0 | |
 
 ## 记录决策
 
