@@ -10,8 +10,8 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [x] Confirm room encryption, multi-device scope, administrator provisioning and experimental status.
 - [x] Confirm identity trust, enrollment, recovery and history transfer model.
 - [x] Choose the [hybrid suite](../adrs/0003-hybrid-messaging.md), automatic archive and loopback server behind an HTTPS reverse proxy.
-- [ ] Agree on key lifecycle, local and server storage and transport settings.
-- [ ] Agree on room operations, delivery guarantees, user interface and deployment.
+- [x] Agree on account password slots, offline prekey fallback, storage and transport settings.
+- [x] Agree on room operations, delivery model, user interface and deployment stack.
 - [ ] Review the consolidated plan with the user before implementation.
 - [ ] Implement and verify the shared protocol, server and client.
 - [ ] Exercise the deployment paths, document limitations and verify release readiness.
@@ -36,6 +36,7 @@ These details are open for review before implementation.
 | Trust and account changes | First contact pins a stable fingerprint. A conflicting identity or history blocks further use. A new authorized device sees its own account's sent and received messages. |
 | Direct and group messages | One typed ciphertext serves all recipients. Tests include non-ASCII text, tampering, simultaneous starts, reordered requests and both ratchet directions. |
 | Group membership | A later member receives no earlier history. A former member cannot read new traffic. A stale send races with a membership change without leaking to the wrong roster. |
+| Capacity | Exercise 2,000-member distribution, 2,001st member rejection, more than eight linked devices, exactly 1 MiB of UTF-8 text and a one-byte overflow. Measure actual batch sizes. |
 | Recovery and rotation | A fresh client restores unread history with no old device online. Revocation replaces archive and sender material. Old device authorization fails. |
 | Delivery and restart | Retry after a lost acknowledgement creates one server record. Restarting clients and services preserves order, counters and pending work. |
 | Transport and storage | Reject insecure remote URLs, redirects, downgraded TLS and malformed CBOR. Inspect PostgreSQL primary keys, backup contents and client files. |
@@ -53,4 +54,4 @@ These details are open for review before implementation.
 
 ## Handoff
 
-Design discussion is open. Implementation has not started. The [spec](../specs/messaging.md) tracks agreed scope.
+Design discussion is open. The user requested further discussion before implementation. The [spec](../specs/messaging.md) tracks agreed scope. Review distribution at 2,000 members, the rotation policy and any remaining changes before starting implementation.
