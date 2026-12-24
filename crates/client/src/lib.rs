@@ -1,7 +1,7 @@
 //! Stateful client shared by the CLI and TUI.
 mod account;
 mod attachments;
-pub use attachments::{FileKind, Progress};
+pub use attachments::{FileKind, ORIGINAL_LIMIT, Original, Progress, decode_image};
 mod network;
 mod profiles;
 mod send;

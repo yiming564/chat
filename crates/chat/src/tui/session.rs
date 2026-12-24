@@ -6,11 +6,12 @@ use crate::{
     status,
 };
 use anyhow::{Context, Result, bail, ensure};
-use chat_client::Client;
+use chat_client::{Client, Original};
 use chat_protocol::{
     Id,
     room::{Action, RoomType},
 };
+use std::sync::Arc;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
@@ -71,8 +72,7 @@ pub struct Message {
     pub heading: String,
     pub when: Timestamp,
     pub text: String,
-    pub file_size: Option<u64>,
-    pub preview: Option<chat_protocol::attachment::Preview>,
+    pub original: Option<Arc<Original>>,
     pub mine: bool,
     pub breaks: Vec<u32>,
 }
@@ -95,8 +95,9 @@ impl Message {
     }
 
     fn capture(client: &Client, row: chat_client::Line) -> Result<Self> {
-        let (text, file, preview) = if let Some(a) = row.content.attachment()? {
-            let kind = if let Some(p) = &a.preview {
+        let original = Original::from_line(&row)?.map(Arc::new);
+        let text = if let Some(a) = &original {
+            let kind = if let Some(p) = a.preview() {
                 format!(
                     "{} {} {}×{}",
                     tr("Image", "图片"),
@@ -107,10 +108,9 @@ impl Message {
             } else {
                 tr("File", "文件").into()
             };
-            let text = Self::caption(&a.name, &kind, a.file.size, row.position);
-            (text, Some(a.file.size), a.preview)
+            Self::caption(a.name(), &kind, a.size(), row.position)
         } else {
-            (clean(&row.content.display()?), None, None)
+            clean(&row.content.display()?)
         };
         Ok(Self {
             position: row.position,
@@ -118,8 +118,7 @@ impl Message {
             heading: client.handle(row.user),
             when: Timestamp::local(row.sent),
             text,
-            file_size: file,
-            preview,
+            original,
             mine: row.user == client.user(),
             breaks: Vec::new(),
         })

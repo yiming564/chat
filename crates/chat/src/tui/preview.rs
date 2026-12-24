@@ -3,7 +3,11 @@ use super::{
     Connection, Ui, render,
     session::{Card, Focus, Message, View},
 };
-use chat_protocol::Id;
+use chat_protocol::{
+    Id,
+    attachment::{Attachment, Uploaded},
+    crypto::{Secret, sha},
+};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -92,8 +96,29 @@ fn example() -> Ui {
                     short: time.into(),
                     full: format!("2026-12-24 {time}:00 UTC+00:00"),
                 },
-                file_size: (n == 4).then_some(84231),
-                preview: None,
+                original: (n == 4).then(|| {
+                    let attachment = Attachment {
+                        file: Uploaded {
+                            size: 84231,
+                            digest: sha(b"example"),
+                        },
+                        name: text.into(),
+                        key: Secret::random(),
+                        preview: None,
+                    };
+                    let line = chat_client::Line {
+                        id: Id::new(),
+                        user: sender,
+                        room,
+                        position: 105,
+                        sent: 0,
+                        content: attachment.content().unwrap(),
+                    };
+                    chat_client::Original::from_line(&line)
+                        .unwrap()
+                        .unwrap()
+                        .into()
+                }),
                 text: if n == 4 {
                     Message::caption(text, "File", 84231, 105)
                 } else {

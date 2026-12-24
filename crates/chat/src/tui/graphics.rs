@@ -1,5 +1,5 @@
 //! Negotiate once, before Crossterm starts consuming stdin. Only terminal
-//! encoders see the bounded RGBA preview, never original attachment bytes.
+//! encoders see resampled pixels, never compressed attachment bytes.
 use super::session::Message;
 use crate::i18n::tr;
 use image::{DynamicImage, RgbaImage};
@@ -181,6 +181,40 @@ pub struct Display {
     tmux: bool,
 }
 
+fn label(protocol: ProtocolType) -> &'static str {
+    match protocol {
+        Kitty => "Kitty",
+        Iterm2 => "iTerm2",
+        Sixel => "Sixel",
+        Halfblocks => tr("Unicode blocks", "Unicode 色块"),
+    }
+}
+
+impl Display {
+    /// Bound the encoder's cell grid and pixel buffer even if terminal
+    /// replies report unusual pixel dimensions. Keep the whole image in view.
+    pub fn original(&self, image: &DynamicImage, area: Size) -> Option<(Protocol, &'static str)> {
+        let available = Size::new(
+            area.width.min(256).min(2560 / self.cell.width),
+            area.height.min(160).min(1600 / self.cell.height),
+        );
+        if available.width == 0 || available.height == 0 {
+            return None;
+        }
+        let filter = if image.width() > u32::from(available.width) * u32::from(self.cell.width) {
+            image::imageops::FilterType::Lanczos3
+        } else {
+            image::imageops::FilterType::Triangle
+        };
+        let fit = Resize::Scale(Some(filter));
+        let size = fit.size_for(image, self.cell, available);
+        let pixels = fit.resize(image, self.cell, size, None);
+        fallback(&self.order, |kind| {
+            encode(kind, pixels.clone(), size, self.tmux).map(|p| (p, label(kind)))
+        })
+    }
+}
+
 pub fn detect() -> Option<Display> {
     let mode = env::var("CHAT_IMAGES").unwrap_or_default();
     if mode == "off" {
@@ -290,13 +324,22 @@ impl Graphics {
         };
         self.cache.clear();
         self.first = (self.first + 1) % (display.order.len() + 1);
-        match display.order.get(self.first) {
-            Some(Kitty) => "Kitty",
-            Some(Iterm2) => "iTerm2",
-            Some(Sixel) => "Sixel",
-            Some(Halfblocks) => tr("Unicode blocks", "Unicode 色块"),
-            None => tr("off", "关闭"),
-        }
+        self.current()
+    }
+
+    pub fn current(&self) -> &'static str {
+        self.display
+            .as_ref()
+            .and_then(|d| d.order.get(self.first))
+            .copied()
+            .map(label)
+            .unwrap_or_else(|| tr("off", "关闭"))
+    }
+
+    pub fn renderer(&self) -> Option<Display> {
+        let mut display = self.display.clone()?;
+        display.order.drain(..self.first);
+        (!display.order.is_empty()).then_some(display)
     }
 
     pub fn layout(&mut self, messages: &[Message], size: Size) {
@@ -312,7 +355,7 @@ impl Graphics {
         self.cache
             .retain(|position, _| messages.iter().any(|m| m.position == *position));
         for m in messages {
-            let Some(preview) = &m.preview else {
+            let Some(preview) = m.original.as_ref().and_then(|file| file.preview()) else {
                 continue;
             };
             self.cache.entry(m.position).or_insert_with(|| {

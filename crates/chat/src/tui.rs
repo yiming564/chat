@@ -1,11 +1,13 @@
 mod auth;
 mod commands;
 mod controls;
+mod document;
 mod editor;
 mod files;
 mod graphics;
 #[cfg(test)]
 mod preview;
+mod reader;
 mod render;
 mod session;
 
@@ -46,6 +48,7 @@ struct Ui {
     notice: Option<String>,
     error: Option<String>,
     socket: Connection,
+    reader: Option<reader::Reader>,
     panel: Option<Panel>,
     panel_offset: usize,
     confirm: bool,
@@ -72,6 +75,7 @@ impl Ui {
             notice: None,
             error: None,
             socket: Connection::Connecting,
+            reader: None,
             panel: None,
             panel_offset: 0,
             confirm: false,
@@ -92,8 +96,7 @@ impl Ui {
 
     fn open(&mut self, panel: Panel) {
         self.controls.dragging = None;
-        self.controls.details = None;
-        self.controls.can_save = false;
+        self.reader = None;
         self.controls.upload = None;
         self.panel = Some(panel);
         self.panel_offset = 0;
@@ -161,6 +164,7 @@ impl Ui {
             Ok(view) => {
                 let previous = self.view.focus;
                 if view.focus.room != previous.room {
+                    self.reader = None;
                     if !self.editor.text.is_empty() {
                         self.drafts
                             .insert(previous.room, std::mem::take(&mut self.editor));
@@ -229,6 +233,7 @@ async fn interact(
 ) -> Result<bool> {
     let mut ui = Ui::new(View::capture(&mut client, Focus::default())?);
     ui.graphics.display = display;
+    let api = client.api().clone();
     let mut progress = client.transfers();
     let mut hints = client.api().notifications();
     let (jobs, receiver) = mpsc::channel(1);
@@ -250,6 +255,7 @@ async fn interact(
                 None=>break,
                 _=>{}
             },
+            ()=reader::update(&mut ui.reader, &api)=>{},
             changed=progress.changed()=> {
                 changed.context("client task stopped")?;
                 ui.transfer = *progress.borrow_and_update();
@@ -350,8 +356,7 @@ mod tests {
                 sender: first,
                 when: session::Timestamp::from_time(::time::OffsetDateTime::UNIX_EPOCH),
                 position: 1,
-                file_size: None,
-                preview: None,
+                original: None,
                 text: "Long text 文 ✨\n".repeat(55),
                 mine: true,
                 breaks: vec![],
@@ -468,8 +473,7 @@ mod tests {
                     when: session::Timestamp::from_time(base + ::time::Duration::minutes(n as i64)),
                     sender: author,
                     text: if n == 0 { "a\nb" } else { "ok" }.into(),
-                    file_size: None,
-                    preview: None,
+                    original: None,
                     mine: false,
                     breaks: vec![],
                 }

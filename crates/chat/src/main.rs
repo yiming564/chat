@@ -227,7 +227,7 @@ fn read_text(text: Option<String>) -> Result<String> {
 pub(crate) fn clean(s: &str) -> String {
     s.chars()
         .map(|c| {
-            if unsafe_char(c) && c != '\n' {
+            if (unsafe_char(c) && c != '\n') || c == '\u{10eeee}' {
                 '\u{fffd}'
             } else {
                 c

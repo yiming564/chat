@@ -21,6 +21,7 @@ pub enum Action {
     Close,
     Confirm,
     Save,
+    Source,
     Earlier,
     Later,
     NextRoom,
@@ -36,8 +37,6 @@ pub struct Controls {
     pub selection: usize,
     pub dismissed: bool,
     pub upload: Option<Upload>,
-    pub details: Option<u64>,
-    pub can_save: bool,
 }
 
 impl Controls {
@@ -106,7 +105,7 @@ impl Controls {
 
 impl Ui {
     pub fn suggestions(&self) -> Vec<&'static commands::Command> {
-        if self.controls.dismissed || self.panel.is_some() {
+        if self.controls.dismissed || self.panel.is_some() || self.reader.is_some() {
             return vec![];
         }
         commands::matches(&self.editor.text)
@@ -142,35 +141,17 @@ impl Ui {
             self.error = Some(tr("Choose a message on this page", "请选择当前页的消息").into());
             return;
         };
-        let title = trf!("Message #{}", "消息 #{}", m.position);
-        let mut lines = vec![m.heading.clone(), m.when.full.clone(), String::new()];
-        // Keep dialogs bounded even for a 1 MiB message with many line breaks.
-        let excerpt = super::render::truncate(&m.text.replace('\n', " ↵ "), 320);
-        lines.push(excerpt);
-        let save = m.file_size.is_some();
-        if let Some(size) = m.file_size {
-            lines.push(trf!("{size} bytes", "{size} 字节"));
-        }
-        let position = m.position;
-        if save {
-            lines.push(String::new());
-            lines.push(trf!(
-                "Press S or use /save {position} PATH",
-                "按 S 或使用 /save {position} PATH 保存"
-            ));
-        }
-        self.open(Panel { title, lines });
-        self.controls.details = Some(position);
-        self.controls.can_save = save;
+        self.reader = Some(super::reader::Reader::new(m));
+        self.panel_offset = 0;
+        self.controls.dragging = None;
     }
 
     fn adjacent(&mut self, next: bool) {
-        let Some(pos) = self
-            .view
-            .messages
-            .iter()
-            .position(|m| Some(m.position) == self.controls.details)
-        else {
+        let Some(pos) = self.view.messages.iter().position(|m| {
+            self.reader
+                .as_ref()
+                .is_some_and(|r| r.position == m.position)
+        }) else {
             return;
         };
         let pos = if next {
@@ -182,11 +163,19 @@ impl Ui {
     }
 
     fn save(&mut self) {
-        if self.controls.can_save
-            && let Some(n) = self.controls.details
+        if let Some(reader) = &self.reader
+            && reader.can_save()
         {
+            let n = reader.position;
             self.close();
             self.start_command(&format!("/save {n} "));
+        }
+    }
+
+    fn source(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.toggle();
+            self.panel_offset = 0;
         }
     }
 
@@ -239,7 +228,7 @@ impl Ui {
     }
 
     pub fn paste(&mut self, raw: &str) {
-        if self.panel.is_some() {
+        if self.panel.is_some() || self.reader.is_some() {
             return;
         }
         self.error = None;
@@ -368,8 +357,7 @@ impl Ui {
     fn close(&mut self) {
         self.panel = None;
         self.confirm = false;
-        self.controls.details = None;
-        self.controls.can_save = false;
+        self.reader = None;
         self.controls.upload = None;
         self.controls.dismissed = true;
     }
@@ -389,20 +377,33 @@ impl Ui {
     }
 
     fn images(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.cycle(&mut self.graphics);
+            return;
+        }
         let name = self.graphics.cycle();
         self.notice = Some(trf!("Image previews · {name}", "图片预览 · {name}"));
     }
 
     fn panel_key(&mut self, key: KeyCode) -> bool {
-        let amount = self.height.saturating_sub(1).clamp(1, 20);
+        let amount = self
+            .reader
+            .as_ref()
+            .map_or(self.height.min(21), |r| r.height)
+            .saturating_sub(1)
+            .max(1);
         match key {
             KeyCode::Char('y' | 'Y') if self.confirm => return self.accept(),
-            KeyCode::Char('s' | 'S') if self.controls.can_save => self.save(),
+            KeyCode::Char('s' | 'S') => self.save(),
+            KeyCode::Char('r' | 'R') => self.source(),
+            KeyCode::F(4) if self.reader.is_some() => self.images(),
+            KeyCode::Home => self.panel_offset = 0,
+            KeyCode::End => self.panel_offset = usize::MAX,
             KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('q' | 'n') => self.close(),
-            KeyCode::PageDown => self.panel_offset += amount,
+            KeyCode::PageDown => self.panel_offset = self.panel_offset.saturating_add(amount),
             KeyCode::PageUp => self.panel_offset = self.panel_offset.saturating_sub(amount),
             KeyCode::Up => self.panel_offset = self.panel_offset.saturating_sub(1),
-            KeyCode::Down => self.panel_offset += 1,
+            KeyCode::Down => self.panel_offset = self.panel_offset.saturating_add(1),
             KeyCode::Left => self.adjacent(false),
             KeyCode::Right => self.adjacent(true),
             _ => {}
@@ -421,7 +422,7 @@ impl Ui {
             self.lock = true;
             return true;
         }
-        if self.panel.is_some() {
+        if self.panel.is_some() || self.reader.is_some() {
             return self.panel_key(key.code);
         }
         self.error = None;
@@ -482,11 +483,11 @@ impl Ui {
         match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let older = mouse.kind == MouseEventKind::ScrollUp;
-                if self.panel.is_some() {
+                if self.panel.is_some() || self.reader.is_some() {
                     self.panel_offset = if older {
                         self.panel_offset.saturating_sub(3)
                     } else {
-                        self.panel_offset + 3
+                        self.panel_offset.saturating_add(3)
                     };
                 } else if self.controls.sidebar.is_some_and(|r| r.contains(point)) {
                     self.switch(older);
@@ -540,6 +541,7 @@ impl Ui {
                     Action::Close => self.close(),
                     Action::Confirm => return self.accept(),
                     Action::Save => self.save(),
+                    Action::Source => self.source(),
                     Action::Earlier => self.adjacent(false),
                     Action::Later => self.adjacent(true),
                     Action::NextRoom => self.switch(false),

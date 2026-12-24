@@ -47,7 +47,15 @@ pub(crate) struct Prepared {
     pub file: Uploaded,
 }
 
-fn preview(encoded: &[u8]) -> Result<Preview> {
+pub const ORIGINAL_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Only decode locally supported image types with a bounded pixel budget.
+/// Both the sender's thumbnail and the recipient's reader honor orientation.
+pub fn decode_image(encoded: &[u8]) -> Result<(&'static str, DynamicImage)> {
+    ensure!(
+        encoded.len() as u64 <= ORIGINAL_LIMIT,
+        "image exceeds preview limits"
+    );
     let mut reader = ImageReader::new(Cursor::new(encoded)).with_guessed_format()?;
     let format = match reader.format() {
         Some(ImageFormat::Png) => "PNG",
@@ -74,6 +82,11 @@ fn preview(encoded: &[u8]) -> Result<Preview> {
     let orientation = decoder.orientation()?;
     let mut decoded = DynamicImage::from_decoder(decoder)?;
     decoded.apply_orientation(orientation);
+    Ok((format, decoded))
+}
+
+fn preview(encoded: &[u8]) -> Result<Preview> {
+    let (format, decoded) = decode_image(encoded)?;
     let (width, height) = (decoded.width(), decoded.height());
     let thumbnail = if width <= PREVIEW_WIDTH && height <= PREVIEW_HEIGHT {
         decoded
@@ -129,7 +142,7 @@ fn prepare(
         input.read_exact(&mut chunk)?;
         if index == 0
             && kind != FileKind::File
-            && upload.size <= 64 * 1024 * 1024
+            && upload.size <= ORIGINAL_LIMIT
             && image::guess_format(&chunk).is_ok()
         {
             image_bytes = Some(Zeroizing::new(Vec::with_capacity(upload.size as usize)));
@@ -253,15 +266,7 @@ impl Client {
             row.position == position && row.room == room && row.user == entries[item].1,
             "history index mismatch"
         );
-        let attachment = row
-            .content
-            .attachment()?
-            .context("select a file or image")?;
-        let file = Upload {
-            room,
-            message: row.id,
-            size: attachment.file.size,
-        };
+        let original = Original::from_line(&row)?.context("select a file or image")?;
         ensure!(
             !dest.try_exists()?,
             "destination exists. Choose a new filename"
@@ -272,24 +277,87 @@ impl Client {
             .unwrap_or(Path::new("."));
         let mut tmp = NamedTempFile::new_in(parent)?;
         let progress = Reporter(self.progress.clone());
-        let mut hashes = Vec::new();
-        for index in 0..file.count()? {
-            progress.report("Downloading", u64::from(index) * CHUNK, file.size);
-            let part: Sealed = self.api.call(Call::Download(row.id, index)).await?;
-            hashes.push(sha(&pack(&part)));
-            let plain =
-                Zeroizing::new(Vec::<u8>::from(file.open(index, &attachment.key, &part)?));
-            tmp.write_all(&plain)?;
-        }
-        ensure!(
-            file.digest(&hashes)? == attachment.file.digest,
-            "file does not match signed message"
-        );
+        original
+            .stream(&self.api, &mut tmp, |bytes| {
+                progress.report("Downloading", bytes, original.size());
+            })
+            .await?;
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(dest)
             .context("could not save without overwriting")?;
         crate::store::sync_dir(parent)?;
-        Ok(file.size)
+        Ok(original.size())
+    }
+}
+
+/// A read-only handle from a previously authenticated history entry.
+/// This contains no device signing keys or mutable ratchet state.
+pub struct Original {
+    file: Upload,
+    attachment: Attachment,
+}
+
+impl Original {
+    pub fn from_line(line: &Line) -> Result<Option<Self>> {
+        Ok(line.content.attachment()?.map(|attachment| Self {
+            file: Upload {
+                room: line.room,
+                message: line.id,
+                size: attachment.file.size,
+            },
+            attachment,
+        }))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.attachment.name
+    }
+
+    pub fn size(&self) -> u64 {
+        self.file.size
+    }
+
+    pub fn preview(&self) -> Option<&Preview> {
+        self.attachment.preview.as_ref()
+    }
+
+    /// Never expose a prefix to a decoder. In addition to per-chunk AEAD,
+    /// verify the ordered ciphertext digest from the signed room message.
+    pub async fn read_verified(
+        &self,
+        api: &Api,
+        progress: impl FnMut(u64),
+    ) -> Result<Zeroizing<Vec<u8>>> {
+        ensure!(self.size() <= ORIGINAL_LIMIT, "file exceeds preview limit");
+        let mut data = Zeroizing::new(Vec::with_capacity(self.size() as usize));
+        self.stream(api, &mut *data, progress).await?;
+        Ok(data)
+    }
+
+    async fn stream(
+        &self,
+        api: &Api,
+        output: &mut impl Write,
+        mut progress: impl FnMut(u64),
+    ) -> Result<()> {
+        let file = self.file;
+        let mut hashes = Vec::new();
+        for index in 0..file.count()? {
+            progress(u64::from(index) * CHUNK);
+            let part: Sealed = api.call(Call::Download(file.message, index)).await?;
+            hashes.push(sha(&pack(&part)));
+            let plain = Zeroizing::new(Vec::<u8>::from(file.open(
+                index,
+                &self.attachment.key,
+                &part,
+            )?));
+            output.write_all(&plain)?;
+        }
+        ensure!(
+            file.digest(&hashes)? == self.attachment.file.digest,
+            "file does not match signed message"
+        );
+        Ok(())
     }
 }
 

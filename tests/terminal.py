@@ -6,6 +6,7 @@ import os
 import pty
 import re
 import select
+import signal
 import struct
 import subprocess
 import termios
@@ -35,6 +36,8 @@ class Terminal:
         self.width, self.height = width, height
         self.cells = [[" "]*width for _ in range(height)]
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+        if hasattr(self, 'proc'):
+            self.proc.send_signal(signal.SIGWINCH)
 
     def type(self, s):
         os.write(self.master, s.encode())
@@ -118,7 +121,7 @@ class Terminal:
                         self.cells[self.y][self.x+1] = ""
                 self.x += width
 
-    def until(self, expected, timeout=12):
+    def until(self, expected, timeout=12, ready_when=None):
         deadline = time.monotonic() + timeout
         while True:
             text = "\n".join("".join(row).rstrip() for row in self.cells)
@@ -129,7 +132,7 @@ class Terminal:
             ready, _, _ = select.select([self.master], [], [], .075)
             if ready:
                 self.consume(os.read(self.master, 65536))
-            elif expected in text:
+            elif expected in text and (ready_when is None or ready_when()):
                 return text
 
     def close(self):
@@ -360,6 +363,7 @@ def interactions(work, env, chat, url):
         assert "[file] small note.txt" in b("history", room)
         term.type("\x1bOR")
         term.until("Message #")
+        term.until("Uploaded over terminal paste")
         term.type("\x1b")
         term.until("Type a message")
         b("send", room, "\n".join(f"row-{i:02}" for i in range(48)))
@@ -385,6 +389,7 @@ def interactions(work, env, chat, url):
         term.until("图片格式不支持")
         term.quit()
     graphics_check(a, b, room, picture)
+    reader_check(a, b, room, work)
     print("PASS  compact sender groups, local timestamps, mouse, completion, URI and quoted drops, SIXEL negotiation and save", flush=True)
 
 
@@ -449,3 +454,75 @@ def graphics_check(a, b, room, picture):
         assert any(s.encode() in term.raw for s in "▀▄")
         term.quit()
     print("PASS  simultaneous protocol replies, Kitty RGBA and virtual placement, iTerm2 PNG, Sixel, blocks and text-only fallback", flush=True)
+
+
+def reader_check(a, b, room, work):
+    from attachments import png
+    code = work / "main.rs"
+    code.write_text('fn main() {\n    println!("Magnolia");\n}\n' +
+                    "".join(f"// step {i:02}\n" for i in range(60)), encoding="utf-8")
+    md = work / "midnight.md"
+    md.write_text("# Route notes\n\n**Platform** 4 · 月台\n\n- [x] Tickets\n\n"
+                  "| Stop | Time |\n| --- | --- |\n| Kent | 12:10 |\n\n"
+                  "```rust\nfn board() {}\n```\n\n"
+                  "![park](https://example.invalid/never-load.png)\n\n"
+                  "&#27;]52;blocked\x07\n", encoding="utf-8")
+    original = work / "large-view.dat"
+    original.write_bytes(png(960, 600))
+    for path in [code, md, original]:
+        b("send-file", room, path)
+
+    with contextlib.closing(Terminal(a, env=dict(a.env, CHAT_IMAGES="kitty"))) as term:
+        header = rb"a=T,U=1,f=32,t=d,s=(\d+),v=(\d+),c=(\d+),r=(\d+),"
+        def dimensions(start):
+            found = re.findall(header, term.raw[start:])
+            return tuple(map(int, found[-1])) if found else ()
+
+        term.until("Image PNG 960×600")
+        term.until("live")
+        w, h, cols, rows = dimensions(0)
+        assert w <= 320 and h <= 200
+        start = len(term.raw)
+        # Click the rendered graphic, below its caption.
+        y = next(y for y, cells in enumerate(term.cells) if "large-view.dat" in "".join(cells))
+        term.mouse(31, y+1)
+        term.until("PNG 960×600 · Kitty", ready_when=lambda: dimensions(start))
+        wide, high, cols, rows = dimensions(start)
+        assert wide > 320 and high > 200 and wide == cols * 10 and high == rows * 20
+        assert abs(wide - high * 1.6) <= 20
+        start = len(term.raw)
+        term.resize(58, 17)
+        term.until("PNG 960×600 · Kitty", ready_when=lambda: dimensions(start))
+        small, short, cols, rows = dimensions(start)
+        assert small < wide and short < high and cols <= 54 and rows <= 13
+        assert abs(small - short * 1.6) <= 20
+        term.click("F4 images")
+        term.until("Unicode blocks")
+        term.resize(108, 30)
+        term.until("Save as")
+        term.type("\x1b[D")
+        screen = term.until("fn board()")
+        assert "Route notes" in screen and "# Route notes" not in screen
+        assert "Platform 4" in screen and "**Platform**" not in screen
+        assert "Kent" in screen and "Tickets" in screen
+        assert b"\x1b]52;blocked" not in term.raw
+        term.click("R source")
+        term.until("# Route notes")
+        term.type("r")
+        term.until("R source")
+        term.click("←")
+        screen = term.until("Magnolia")
+        assert "Rust" in screen and "1 │ fn main()" in screen
+        term.type("\x1b[F")
+        term.until("step 59")
+        term.type("\x1b[H")
+        term.until("Magnolia")
+        term.mouse(28, 6, 65)
+        assert "Magnolia" not in term.until("step 05")
+        term.click("Close")
+        term.until("Type a message")
+        term.click("large-view.dat")
+        term.type("\x1b[D\x1b[D")
+        term.until("Magnolia")
+        term.quit()
+    print("PASS  original image resizes, code and Markdown styling, source toggle, adjacent messages, cancellation and scrolling", flush=True)

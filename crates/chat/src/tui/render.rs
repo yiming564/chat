@@ -19,7 +19,7 @@ pub(super) const ACTIVE: Color = Color::Rgb(29, 61, 76);
 pub(super) const TEXT: Color = Color::Rgb(226, 235, 245);
 pub(super) const MUTED: Color = Color::Rgb(148, 168, 194);
 pub(super) const ACCENT: Color = Color::Rgb(103, 236, 207);
-const VIOLET: Color = Color::Rgb(190, 177, 255);
+pub(super) const VIOLET: Color = Color::Rgb(190, 177, 255);
 pub(super) const AMBER: Color = Color::Rgb(255, 204, 120);
 pub(super) const ERROR: Color = Color::Rgb(255, 145, 151);
 
@@ -199,31 +199,11 @@ impl Message {
     // Cache row offsets, so even a full 1 MiB message can scroll without
     // allocating a terminal widget or a separate string for each wrapped row.
     fn wrap(&mut self, width: usize) {
-        self.breaks.clear();
-        self.breaks.push(0);
-        let mut used = 0;
-        for (i, g) in self.text.grapheme_indices(true) {
-            if g == "\n" {
-                self.breaks.push((i + 1) as u32);
-                used = 0;
-                continue;
-            }
-            let cells = g.width();
-            if used > 0 && used + cells > width {
-                self.breaks.push(i as u32);
-                used = 0;
-            }
-            used += cells;
-        }
+        super::document::wrap(&self.text, &mut self.breaks, width);
     }
 
     fn row(&self, n: usize) -> &str {
-        let start = self.breaks[n] as usize;
-        let end = self
-            .breaks
-            .get(n + 1)
-            .map_or(self.text.len(), |i| *i as usize);
-        self.text[start..end].trim_end_matches('\n')
+        super::document::row(&self.text, &self.breaks, n)
     }
 }
 
@@ -431,7 +411,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
                     }
                     rect.width = width;
                     f.render_widget(
-                        Paragraph::new(m.row(n)).fg(if m.file_size.is_some() {
+                        Paragraph::new(m.row(n)).fg(if m.original.is_some() {
                             AMBER
                         } else {
                             TEXT
@@ -598,8 +578,6 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
         .collect();
     f.render_widget(Paragraph::new(visible).fg(TEXT), inner);
     let mut x = inner.x;
-    let can_save = ui.controls.can_save;
-    let details = ui.controls.details.is_some();
     let mut button = |label: &'static str, action, primary| {
         let w = label.width() as u16 + 2;
         if x + w > inner.right() {
@@ -615,9 +593,6 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
     if ui.confirm {
         button(tr("Confirm", "确认"), Action::Confirm, true);
     }
-    if can_save {
-        button(tr("Save as", "另存为"), Action::Save, true);
-    }
     button(
         if ui.confirm {
             tr("Cancel", "取消")
@@ -627,10 +602,6 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
         Action::Close,
         false,
     );
-    if details {
-        button("←", Action::Earlier, false);
-        button("→", Action::Later, false);
-    }
 }
 
 fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
@@ -723,6 +694,10 @@ pub fn draw(f: &mut Frame<'_>, ui: &mut Ui) {
         );
         return;
     }
+    if let Some(reader) = &mut ui.reader {
+        reader.draw(f, &mut ui.controls, &ui.graphics, &mut ui.panel_offset);
+        return;
+    }
     let [top, body, bottom] = Layout::vertical([Length(1), Min(8), Length(1)]).areas(area);
     header(f, top, ui);
     let chat = if area.width >= 72 {
@@ -753,8 +728,7 @@ mod tests {
             position: 1,
             sender: chat_protocol::Id::new(),
             when: super::super::session::Timestamp::from_time(time::OffsetDateTime::UNIX_EPOCH),
-            file_size: None,
-            preview: None,
+            original: None,
             text: "好你\n\nword🙂".into(),
             mine: false,
             breaks: vec![],

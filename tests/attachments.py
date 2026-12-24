@@ -1,4 +1,5 @@
 """Check the encrypted upload path, lazy retrieval and message-based access."""
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -11,17 +12,18 @@ from integration import sql
 from scenarios import Device
 
 
-def png():
+def png(width=96, height=60):
     # Small deterministic RGB fixture with a valid IHDR, IDAT and IEND.
     def chunk(kind, data):
         return (struct.pack(">I", len(data)) + kind + data
                 + struct.pack(">I", zlib.crc32(kind + data)))
     # Vary both axes, so the block renderer also needs half-height cells.
     top, bottom = [20, 180, 130], [240, 195, 75]
-    rows = b"".join(b"\0" + bytes(left * 48 + right * 48)
-                    for left, right in [(top, bottom), (bottom, top)] for _ in range(30))
+    assert width % 2 == height % 2 == 0
+    rows = b"".join((b"\0" + bytes(left * (width // 2) + right * (width // 2))) * (height // 2)
+                    for left, right in [(top, bottom), (bottom, top)])
     return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 60, 8, 2, 0, 0, 0))
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
@@ -56,6 +58,18 @@ def attachment_checks(work, env, chat, url):
         assert "[file] false.png" in log
         pos = log.split("\t")[0]
         dest = work / "received.bin"
+        from terminal import Terminal
+        with contextlib.closing(Terminal(b)) as term:
+            term.until("false.png")
+            control.corrupt_file = True
+            term.click("false.png")
+            term.until("Preview unavailable")
+            assert not control.corrupt_file and b"attachment-marker-" not in term.raw
+            term.click("Close")
+            term.click("false.png")
+            term.until("hex dump")
+            assert "61 74 74 61 63 68 6d 65" in term.until("attachme")
+            term.quit()
         control.corrupt_file = True
         b("download", room, pos, dest, success=False)
         assert not control.corrupt_file and not dest.exists()
