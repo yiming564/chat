@@ -16,7 +16,7 @@
 | [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 0.2.0 | |
 | [0007 — 加密附件](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — 终端本地化与图片协议协商](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
-| [0009 — 终端内的原件阅读器](0009-original-reader.md) | 尚未发布 | |
+| [0009 — 终端内的原件阅读器](0009-original-reader.md) | 0.3.0 | |
 
 ## 记录决策
 

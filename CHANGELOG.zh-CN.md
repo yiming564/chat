@@ -4,6 +4,8 @@
 
 ## 尚未发布
 
+## 0.3.0 - 2026-12-24
+
 ### 新增
 
 - 为 Windows x64、macOS Intel 和 Apple 芯片、Linux x64 和 ARM64 提供原生客户端和服务端程序包。GitHub Release 附 SHA-256 校验和。

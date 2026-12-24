@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-24
+
 ### Added
 
 - Native client and server packages for Windows x64, macOS on Intel and Apple silicon, and Linux on x64 and ARM64. GitHub Releases include SHA-256 checksums.

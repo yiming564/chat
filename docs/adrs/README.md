@@ -16,7 +16,7 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0006 — Email registration and password login](0006-registration-and-login.md) | 0.2.0 | |
 | [0007 — Encrypted attachments](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — Localized terminal and image negotiation](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
-| [0009 — Original attachments in a native terminal reader](0009-original-reader.md) | Unreleased | |
+| [0009 — Original attachments in a native terminal reader](0009-original-reader.md) | 0.3.0 | |
 
 ## Recording a decision
 
