@@ -11,14 +11,21 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 - Each encrypted message has a type. The first supported content is plain text. Rich text, browser registration, web and desktop clients are future work.
 - Support [multiple devices per account](../adrs/0002-device-trust.md), device replacement and encrypted history migration. An active device can authorize another device. A separate offline recovery credential is available if no active device remains accessible. Use long-lived end-to-end encrypted backups on the service as the sole history transfer mechanism.
 - Pin the account fingerprint on first use. Offer out-of-band verification and block a changed root key.
-- Use hybrid post-quantum public key cryptography and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
+- Use the [hybrid messaging suite](../adrs/0003-hybrid-messaging.md) and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
 - Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.
-- Provide Docker and systemd server deployment options and one Rust client executable with CLI and TUI modes.
+- Provide Docker and systemd server deployment options and one Rust client executable with CLI and TUI modes. The service listens on loopback only. An external reverse proxy terminates HTTPS.
+
+## History and recovery
+
+Back up each message as part of sending it. Store a single encrypted body, an authenticated wrap of its individual message key under a separate archive key, and a wrap of the archive key for each participating account per sending period. Device replacement must recover this history even when the original devices never downloaded it. Do not back up live ratchets.
+
+Rotate the account archive keys and affected room sender material when revoking a device. A removed device can retain history it could already access. Compromise of recovery material can expose the backed-up history even after live message keys are erased.
 
 ## Acceptance criteria
 
 - Two users can activate devices, create a private room and exchange encrypted text. The administrator cannot read message contents from the service.
 - Three users can exchange group text through the same room encryption and delivery path.
 - Other authorized devices of the sender and recipients receive messages. A replacement device can import history without reusing an existing device's active ratchet state.
+- A recipient can recover a message from the service after losing all devices before receiving that message. New traffic following a revocation uses fresh archive and sender material.
 - A non-loopback cleartext endpoint is rejected. Invalid messages fail without advancing trusted cryptographic state.
 - Both deployment modes include reproducible instructions and documented checks.

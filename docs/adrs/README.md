@@ -8,6 +8,7 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | --- | --- | --- |
 | [0001 — Room encryption](0001-room-encryption.md) | Unreleased | |
 | [0002 — Account and device trust](0002-device-trust.md) | Unreleased | |
+| [0003 — Hybrid messaging suite and archive](0003-hybrid-messaging.md) | Unreleased | |
 
 ## Recording a decision
 
