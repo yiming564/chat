@@ -94,7 +94,7 @@ TUI 的账号参数必须使用 `@username`。登录、注册和 CLI 参数只�
 
 ### 终端配色
 
-默认使用 Dusk。通过 `CHAT_THEME` 指定文件路径，或在存储根目录创建 `theme.conf`。重启 `chat` 载入。每行设置一个颜色角色，例如 `primary = #95bfff`，缺省项沿用默认值。可选角色包括 `background`、`surface`、`foreground`、`muted`、`border`、`primary`、`primary_text`、`secondary`、`active`、`hover`、`selection`、`success`、`warning`、`danger` 和 `table_frame`。删除配置文件即可恢复 Dusk。
+默认使用 Dusk。通过 `CHAT_THEME` 指定文件路径，或在存储根目录创建 `theme.conf`。重启 `chat` 载入。每行设置一个颜色角色，例如 `primary = #95bfff`，缺省项沿用默认值。可选角色包括 `background`、`surface`、`foreground`、`muted`、`border`、`primary`、`primary_text`、`secondary`、`active`、`hover`、`selection`、`success`、`warning` 和 `danger`。删除配置文件即可恢复 Dusk。
 
 ## 文件与图片
 
@@ -123,7 +123,7 @@ chat download "$room" "$position" ./saved-picture
 打开附件会向中继请求原件，中继可以观察到这次访问。阅读器在内存中验证全部分片和已签名的摘要后才会解码。超过 64 MiB 的附件跳过预览下载，保留**另存为**。保存操作独立校验完整文件流。打开文件时本地解码器会接触不可信内容。客户端不会启动外部查看器，也不会访问文档中的链接。
 
 - **图片**使用原图像素和文件方向信息。窗口大小改变时保持宽高比，让完整图片适配可用空间。动图显示首帧。按 **F4** 切换渲染器。
-- **源代码和 Markdown** 支持语法高亮、标题、嵌套圆点列表、编号、任务、引用、链接和全框线表格。引用与 GitHub 风格的提示块使用粗竖线。表格外框与表头分隔线使用 `table_frame` 粗线（Dusk 下为纯白色），内部为细线。窄窗口会把宽表按列分组显示。悬停会高亮链接，不会自动打开。按 **R** 在排版与源码之间切换。
+- **源代码和 Markdown** 支持语法高亮、标题、嵌套圆点列表、编号、任务、引用、链接和全框线表格。引用与 GitHub 风格的提示块使用粗竖线。表格线条共用 `border`，外框和表头分隔线为粗线，内部为细线。窄窗口会把宽表按列分组显示。悬停会高亮链接，不会自动打开。按 **R** 在排版与源码之间切换。
 - **文本文件**支持 UTF-8 和带字节顺序标记的 UTF-16。预览最多取前 256 KiB、4,096 行，发生截断时会显示提示。普通文本消息可以滚动阅读全文。
 - **二进制文件**显示文件大小和最多 512 字节的十六进制内容。不会解析 PDF 页面或解压缩文件。
 

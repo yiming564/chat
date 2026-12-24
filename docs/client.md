@@ -94,7 +94,7 @@ Only the owner can invite, remove, rename, transfer or dissolve. The owner must 
 
 ### Terminal colors
 
-The default palette is Dusk. Set `CHAT_THEME` to a file path or create `theme.conf` in the storage root. Restart `chat` to load changes. Each line sets one role, for example `primary = #95bfff`. Missing roles keep their defaults. Use `background`, `surface`, `foreground`, `muted`, `border`, `primary`, `primary_text`, `secondary`, `active`, `hover`, `selection`, `success`, `warning`, `danger` or `table_frame`. Remove the file to restore Dusk.
+The default palette is Dusk. Set `CHAT_THEME` to a file path or create `theme.conf` in the storage root. Restart `chat` to load changes. Each line sets one role, for example `primary = #95bfff`. Missing roles keep their defaults. Use `background`, `surface`, `foreground`, `muted`, `border`, `primary`, `primary_text`, `secondary`, `active`, `hover`, `selection`, `success`, `warning` or `danger`. Remove the file to restore Dusk.
 
 ## Files and pictures
 
@@ -121,7 +121,7 @@ Select a thumbnail or filename and click the same attachment again. Plain chat t
 Opening an attachment requests the original from the relay, which can observe the request. The reader authenticates all chunks and the signed digest in memory before decoding. It skips downloads above 64 MiB and still offers **Save as**. Saving independently verifies the full stream. Opening a file can expose untrusted content to local decoders. No attachment launches an external viewer or fetches embedded links.
 
 - **Images** use the original pixels and file orientation. Resizing the terminal fits the whole image to the available area while preserving its aspect ratio. The reader shows the first frame of animated images. Press **F4** to change renderers.
-- **Source files and Markdown** support syntax highlighting, headings, nested bullets, numbered lists, tasks, quotations, links and full-grid tables. Quotes and GitHub-style alerts have a heavy left rule. Table frames and header rules use `table_frame` (white in Dusk). Inner lines stay thin. Narrow windows split wide tables into groups of columns. Hovering highlights a link without opening it. Press **R** to switch between formatted and source views.
+- **Source files and Markdown** support syntax highlighting, headings, nested bullets, numbered lists, tasks, quotations, links and full-grid tables. Quotes and GitHub-style alerts have a heavy left rule. Tables use `border` for all lines. The frame and header rule are heavy. Inner lines stay thin. Narrow windows split wide tables into groups of columns. Hovering highlights a link without opening it. Press **R** to switch between formatted and source views.
 - **Text files** support UTF-8 and UTF-16 with a byte-order mark. The reader limits text files to the first 256 KiB and 4,096 lines. It flags partial previews. Text messages remain fully scrollable.
 - **Binary files** show a short hex dump of up to 512 bytes and the file size. PDFs and archives are not unpacked.
 

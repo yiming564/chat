@@ -520,7 +520,11 @@ mod tests {
             "times.md",
             "|站|At|\n|---|---:|\n|北|6|\n|南|12|".as_bytes(),
         ));
-        let page = Page::layout(doc.clone(), 18, false, &Palette::default());
+        let palette = Palette {
+            border: Color::Rgb(69, 71, 74),
+            ..Palette::default()
+        };
+        let page = Page::layout(doc.clone(), 18, false, &palette);
         let rows = page.visible(0, 12);
         let text = rows
             .iter()
@@ -534,10 +538,18 @@ mod tests {
         for row in &rows {
             for edge in [row.spans.first().unwrap(), row.spans.last().unwrap()] {
                 assert!(edge.style.add_modifier.contains(Modifier::BOLD));
-                assert_eq!(edge.style.fg, Some(Color::Rgb(255, 255, 255)));
+                assert_eq!(edge.style.fg, Some(palette.border));
             }
         }
-        let page = Page::layout(doc, 10, false, &Palette::default());
+        for separator in rows
+            .iter()
+            .flat_map(|row| &row.spans)
+            .filter(|s| s.content == "│" || s.content.contains('┼'))
+        {
+            assert_eq!(separator.style.fg, Some(palette.border));
+            assert!(!separator.style.add_modifier.contains(Modifier::BOLD));
+        }
+        let page = Page::layout(doc, 10, false, &palette);
         let rows = page.visible(0, 20);
         assert!(rows.iter().all(|l| l.width() <= 10));
         let text = rows

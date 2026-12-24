@@ -83,7 +83,6 @@ palette! {
     success: 0x9ddeaf,
     warning: 0xf8cb8d,
     danger: 0xff969f,
-    table_frame: 0xffffff,
 }
 
 impl Palette {

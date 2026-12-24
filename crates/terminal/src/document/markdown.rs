@@ -40,7 +40,7 @@ impl StyleSheet for MarkdownStyle {
         Style::new().fg(self.0.foreground).bold()
     }
     fn table_border(&self) -> Style {
-        Style::new().fg(self.0.muted)
+        Style::new().fg(self.0.border)
     }
 }
 
@@ -99,7 +99,7 @@ fn table_panels(events: Vec<Event<'_>>, width: usize) -> Option<Vec<Vec<Event<'_
 /// tui-markdown provides aligned, wrapped cells. Only touch the generated
 /// border spans of an isolated table. Box characters in a cell stay literal.
 fn frame_table(lines: &mut [Line<'static>], palette: &Palette) {
-    let edge = Style::new().fg(palette.table_frame).bold();
+    let edge = Style::new().fg(palette.border).bold();
     let mut header = true;
     for line in lines {
         match line.spans.as_mut_slice() {
@@ -112,7 +112,7 @@ fn frame_table(lines: &mut [Line<'static>], palette: &Palette) {
                     let middle = rule.content.trim_matches(['├', '┤']).to_owned();
                     *line = Line::from(vec![
                         Span::styled("┠", edge),
-                        middle.fg(palette.muted),
+                        middle.fg(palette.border),
                         Span::styled("┨", edge),
                     ]);
                 } else {
