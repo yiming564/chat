@@ -13,6 +13,8 @@ feat(api)!: remove the legacy export endpoint
 
 Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer. Explain how affected users can migrate.
 
+Before 1.0.0, the protocol, stored data formats, APIs and command-line interfaces may change without compatibility shims. Document any reset or migration needed. Changing an implementation does not authorize deletion of a user's data.
+
 Update [Unreleased](../CHANGELOG.md#unreleased) as notable changes land. Describe the impact on users and group related entries under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. Omit empty groups.
 
 ## Proposing a version

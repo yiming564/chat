@@ -20,6 +20,8 @@ An initial hybrid handshake with a classical-only ratchet would omit post-quantu
 
 A recipient-uploaded backup would lose pending history when all devices are lost. Backing up live state could allow two clients to send using a single device's chain.
 
+The [Sender Keys message design](https://github.com/signalapp/libsignal/blob/main/rust/protocol/src/protocol.rs) separates the sender signature from symmetric encryption. Recipients that can derive a shared message key cannot establish the sender's identity to other recipients using the AEAD tag alone. Ed25519 alone would save 3,309 bytes per message but would only provide classical sender authentication. Periodic ML-DSA signatures over accumulated messages would delay post-quantum authentication and could leave a final batch unconfirmed. Keep the immediate dual signatures.
+
 ## Consequences
 
 A message carries 3,373 bytes of raw signatures. A new sending period also requires per-device controls and per-account archive wraps. A last-resort prekey can protect multiple initial sessions, increasing the impact of its compromise. Long-lived backups make old content accessible with the corresponding archive secrets even when ratchet keys are erased. Rotation protects future content under the new keys. Keep membership, sender, recipients, key identifiers, counters and protocol version authenticated. Validate before committing state. Test key changes, forged data, duplicate delivery, concurrency and recovery as part of the [implementation plan](../plans/messaging.md).

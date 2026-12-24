@@ -12,18 +12,16 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [x] Choose the [hybrid suite](../adrs/0003-hybrid-messaging.md), automatic archive and loopback server behind an HTTPS reverse proxy.
 - [x] Agree on account password slots, offline prekey fallback, storage and transport settings.
 - [x] Agree on room operations, delivery model, user interface and deployment stack.
-- [ ] Review the consolidated plan with the user before implementation.
+- [x] Review the consolidated plan, including case-sensitive usernames, public display names, dual signatures, short sessions and WebSocket update hints.
 - [ ] Implement and verify the shared protocol, server and client.
 - [ ] Exercise the deployment paths, document limitations and verify release readiness.
 
-## Proposed implementation checkpoints
-
-These details are open for review before implementation.
+## Implementation checkpoints
 
 1. Set up a Rust 2024 Cargo workspace with a shared protocol library, client library, server binary and terminal binary. Keep application secrets and terminal code out of the server. Use deterministic CBOR arrays with explicit field indices, binary identifiers, bounded decoding and a versioned API. Test encoding fixtures and rejection of malformed inputs.
 2. Implement the signed account and device log. Anchor the first event at the account root. Bind later changes to the previous event digest and require authorization by an active device. Recovery resets the roster with the offline root. Deliver fresh archive key material to the new roster and the recovery identity, retaining access to earlier history through encrypted links. Check signed transitions and fingerprint continuity on clients.
 3. Implement room state transitions, key distribution and message processing. Bind a sender period to the signed room state and the complete set of participating account revisions. Require a new period whenever this set changes. Test both directions, simultaneous starts, replay rejection, stale membership and history recovery.
-4. Implement PostgreSQL persistence and Valkey ephemera behind a loopback-only Axum service. Commit a message, any new key distribution and per-account delivery positions atomically. Allocate ordered positions under row locks. UUIDv7 identifiers alone do not guarantee commit order. Check retries using a stable client message ID. Use an authenticated paginated HTTP long poll for catch-up and live updates.
+4. Implement PostgreSQL persistence and Valkey ephemera behind a loopback-only Axum service. Commit a message, any new key distribution and per-account delivery positions atomically. Allocate ordered positions under row locks. UUIDv7 identifiers alone do not guarantee commit order. Check retries using a stable client message ID. Use authenticated HTTP pages with WebSocket update hints in the TUI.
 5. Persist client state behind a single-writer lock and authenticated encryption. Stage outbound ciphertext and advanced key state durably before network submission. On uncertain delivery, retry the same envelope. Validate received items before committing the new cursor and state together. Test restart and interruption.
 6. Share a client library between a scriptable CLI and an interactive terminal interface. Exercise the CLI using multiple accounts and distinct state directories. Cover the TUI with deterministic terminal rendering and an interactive pseudo-terminal smoke test.
 7. Verify real PostgreSQL and Valkey services, the external HTTPS proxy, a non-root Docker image, a hardened systemd unit and restart behavior. Document administrator setup, recovery, failure modes and security limitations.
@@ -51,7 +49,9 @@ These details are open for review before implementation.
 | Tool inventory | Rust 1.100.1, PostgreSQL 18.7, Valkey 9.2.2, Docker 29.10.2 and OpenSSL 4.1.1 are available. |
 | Library research | Checked libcrux-kem 0.0.12 for X-Wing, AWS-LC for both signatures, rustls for hybrid TLS, SQLx, redis-rs, minicbor and Ratatui. No new system utilities installed. |
 | Reverse proxy feasibility | Temporary NGINX 1.31.11 on loopback passed `nginx -t`. OpenSSL 4.1.1 verified a local ML-DSA-65 certificate, negotiated TLS 1.3, AES-256-GCM and X25519MLKEM768 and received HTTP 204. Rust client verification is pending. |
+| Documentation links | Local link and anchor scan passed across 14 Markdown files. |
+| Signature cost review | Retain 64-byte Ed25519 and 3,309-byte ML-DSA-65 signatures for immediate sender authentication. Measure total wire sizes during implementation. |
 
 ## Handoff
 
-Design discussion is open. The user requested further discussion before implementation. The [spec](../specs/messaging.md) tracks agreed scope. Review distribution at 2,000 members, the rotation policy and any remaining changes before starting implementation.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Implementation begins with the workspace, protocol and cryptographic tests.

@@ -7,12 +7,14 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 ## Scope
 
 - The administrator provisions usernames using the server CLI. A one-time activation code enrolls the first device. Clients generate account and device secrets locally. Subsequent authentication uses device signatures. The service holds no account password.
+- Keep the unique username used for account lookup separate from the display name shown in conversations. Use case-sensitive exact matching for lookup and uniqueness. Allow ASCII letters and digits, with only `.`, `_` and `-` as punctuation. Display names are public, mutable, non-unique and support Unicode. Show the username alongside the display name in trust decisions.
 - Use [one room model](../adrs/0001-room-encryption.md) for private and group messages. The application interprets the room type. Sender Keys protect message bodies for both kinds of room. Pairwise device Double Ratchet sessions carry key distribution and rotation controls.
 - Each encrypted message has a type. The first supported content is plain text of up to 1 MiB (1,048,576 UTF-8 bytes). Rich text, browser registration, web and desktop clients are future work.
 - Support [multiple devices per account](../adrs/0002-device-trust.md), device replacement and encrypted history migration. An active device can authorize another device. Use long-lived end-to-end encrypted backups on the service as the sole history transfer mechanism.
 - Require only a username and account password for full recovery. An Argon2id password slot wraps a random account master key. This single password unlocks local state and encrypted account data. There is no device password or separate recovery code.
 - Pin the account fingerprint on first use. Offer out-of-band verification and block a changed root key.
 - Do not impose a fixed per-account cap on active devices. Page or batch large device operations.
+- Each sending device replaces its room Sender Keys after 100 messages or seven days, whichever comes first. Room membership and device changes force replacement before the next message.
 - The service sees usernames, device public records, room types and titles, membership, senders, timing and ciphertext sizes. It cannot see the protected message type or text. Anonymous routing is outside this version.
 - Use the [hybrid messaging suite](../adrs/0003-hybrid-messaging.md) and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
 - Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.

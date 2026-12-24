@@ -14,9 +14,19 @@ Use a single versioned CBOR object per HTTP body. Assign stable numeric position
 
 1. Provision a username and issue a short-lived high-entropy single-use activation secret. Persist only its digest.
 2. The first device creates an account root, a recovery encryption key and independent device keys. It protects account secrets with a random master key and an Argon2id password slot. It derives separate local storage keys for each device from the same master. The client submits a signed initial device record and encrypted recovery data. Activation consumes the reservation atomically.
-3. For ordinary API calls, sign a server-issued one-time challenge together with the device, operation and payload. Consume the challenge in Valkey and recheck that the device is active. Re-authenticate retries with fresh challenges.
+3. To start a session, sign a server-issued one-time challenge together with the device and purpose. Consume the challenge in Valkey and recheck that the device is active. Issue a random 15-minute bearer token. Store only a token digest on the service and keep the token in client memory. Check device authorization on each operation. Refresh an expired session by signing a new challenge.
 4. A new device prepares its own keys and requests pairing. The existing device verifies a code bound to the new public keys out of band and signs the next device record. Each change commits to the preceding record. Revoke a device using another active device, or recover with the account root and reset the active set to one new device.
 5. Each device change creates a fresh account archive encryption key. Seal its private material for every active device and for the recovery public key. Encrypt access to its predecessor with the new secret. A new device can traverse historical keys backward. Prior keys cannot derive future keys.
+
+## Password envelope
+
+Use independent salts and nonces. The first unlock slot uses the memory-constrained [RFC 9106 Argon2id settings](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4) of 64 MiB, three passes and four lanes. Bind the slot version, KDF parameters, salt and account identity to the authenticated wrap. Check supported KDF parameters before allocating memory. A wrong password must fail authentication before any profile or recovery state is replaced.
+
+The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. A password change replaces the slot. The user must still protect older copies of the encrypted slot, which cannot be retroactively erased.
+
+## Distribution at scale
+
+Prepare per-device controls and per-account archive wraps in bounded pages. Commit to all of them with one signed distribution root. Provide a proof of inclusion for each delivered part so a recipient can verify its own control and archive wrap without downloading the other participants' ciphertexts. Bind every part to the sending period and target. Stage partial batches out of sight of recipients. Check completeness, current membership and the sender's authorization before the first message makes the distribution visible.
 
 ## Sending
 
@@ -29,6 +39,8 @@ Group invitations do not confer membership. Validate the authorized actor of eac
 5. Persist the outgoing envelope and tentative key updates locally. Atomically accept the entire first message and distribution on the server, checking the current authorized set, counters and stable message ID. For a lost response retry the identical envelope. A definitive stale-state rejection requires synchronization and a fresh period.
 
 ## Receiving
+
+The TUI receives CBOR update hints over a WebSocket authenticated at upgrade. Keep tokens out of URLs. Close expired or revoked connections. Pull with HTTP after connection, reconnection and notifications. CLI commands only need HTTP. A missed hint must not lose a message or advance a cursor.
 
 Hold private messages for a pending recipient until they accept. Keep device ratchets scoped to a room so withholding private controls cannot stall a shared group session. A blocked private request does not give its recipient a plaintext preview.
 
