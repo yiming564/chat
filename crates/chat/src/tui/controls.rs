@@ -195,11 +195,18 @@ impl Ui {
         self.notice = None;
         self.controls.reset();
         let text = crate::clean(&raw.replace("\r\n", "\n").replace('\r', "\n"));
-        if !self.editor.text.starts_with('/')
-            && let Some(upload) = Upload::dropped(&text)
-        {
-            self.attach(upload, false);
-            return;
+        if !self.editor.text.starts_with('/') {
+            match Upload::dropped(&text) {
+                Ok(Some(upload)) => {
+                    self.attach(upload, false);
+                    return;
+                }
+                Err(e) => {
+                    self.error = Some(error(&e));
+                    return;
+                }
+                Ok(None) => {}
+            }
         }
         if !self.editor.insert(&text) {
             self.error = Some(tr("Paste exceeds 1 MiB", "粘贴内容超过 1 MiB").into());
@@ -229,9 +236,16 @@ impl Ui {
                 Ok(None) => {}
             }
             // Some emulators deliver drops as ordinary input without paste markers.
-            if let Some(file) = Upload::dropped(text) {
-                self.attach(file, true);
-                return false;
+            match Upload::dropped(text) {
+                Ok(Some(file)) => {
+                    self.attach(file, true);
+                    return false;
+                }
+                Err(e) => {
+                    self.error = Some(error(&e));
+                    return false;
+                }
+                Ok(None) => {}
             }
         }
         if self.editor.text.starts_with('/') {

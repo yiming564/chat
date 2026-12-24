@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
     after_help = tr("Get started with chat --server https://chat.example.org\nSet CHAT_LANG to en or zh-CN to override the terminal locale.\nThis experimental protocol has not been audited.", "运行 chat --server https://chat.example.org 开始使用。\n默认跟随终端语言，可设置 CHAT_LANG 为 en 或 zh-CN。\n实验性协议，尚未经过安全审计。")
 )]
 struct Options {
-    #[arg(help = tr("Account storage root (defaults to $XDG_DATA_HOME/chat).", "账号存储根目录，默认使用 $XDG_DATA_HOME/chat。"))]
+    #[arg(help = tr("Storage root for local account profiles.", "本地账号存储根目录。"))]
     #[arg(long, global = true, env = "CHAT_DIR")]
     dir: Option<PathBuf>,
     #[arg(help = tr("Server origin. New profiles default to http://127.0.0.1:7878.", "服务器地址，新账号默认使用 http://127.0.0.1:7878。"))]
@@ -172,13 +172,22 @@ enum Command {
 }
 
 fn default_dir() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("XDG_DATA_HOME") {
+    #[cfg(windows)]
+    if let Some(path) = env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path).join("chat"));
     }
-    Ok(
-        PathBuf::from(env::var_os("HOME").context("set --dir for the device")?)
-            .join(".local/share/chat"),
-    )
+    if let Some(path) = env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path).join("chat"));
+    }
+    let base = std::env::home_dir().context("set --dir for the device")?;
+    let subpath = if cfg!(target_os = "macos") {
+        "Library/Application Support/chat"
+    } else if cfg!(windows) {
+        "AppData/Local/chat"
+    } else {
+        ".local/share/chat"
+    };
+    Ok(base.join(subpath))
 }
 
 fn secret(path: Option<&Path>, prompt: &str, confirm: bool) -> Result<Zeroizing<String>> {

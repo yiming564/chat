@@ -7,10 +7,12 @@
 ### Added
 
 - Native client and server packages for Windows x64, macOS on Intel and Apple silicon, and Linux on x64 and ARM64. GitHub Releases include SHA-256 checksums.
+- A draggable room sidebar with keyboard resizing and tighter spacing in account, attachment and transfer views.
 - A message reader with verified original images, highlighted code, formatted Markdown and plain text.
 
 ### Fixed
 
+- Handle quoted Windows paths. Warn when the host running `chat` cannot read a file dropped over SSH.
 - Skip Kitty Unicode placeholders when a terminal only supports basic Kitty graphics. Prefer iTerm2 in the VS Code terminal with image support enabled.
 
 ## 0.2.0 - 2026-12-24

@@ -113,7 +113,7 @@ impl Client {
         let packet = sender.encrypt(message, now(), &content)?;
         let attachment = if let Some(prepared) = prepared {
             prepared.temp.persist_noclobber(self.spool(message))?;
-            std::fs::File::open(self.store.directory())?.sync_all()?;
+            crate::store::sync_dir(self.store.directory())?;
             Some(prepared.file)
         } else {
             None

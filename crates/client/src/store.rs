@@ -1,14 +1,33 @@
 use anyhow::{Context, Result, ensure};
 use chat_protocol::{crypto::*, identity::*, message::*, proof::Part, ratchet::*, room::*, *};
 use minicbor::{Decode, Encode};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+
+fn private_dir(dir: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(dir)?;
+    Ok(())
+}
+
+// On Unix, persist the directory entry as well as the file contents. Windows
+// inherits the profile parent's ACLs and cannot open a directory as a File.
+pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
 
 #[derive(Clone, Encode, Decode)]
 pub struct Contact {
@@ -150,22 +169,21 @@ pub struct Store {
 impl Store {
     pub fn lock(dir: &Path, create: bool) -> Result<Self> {
         if create {
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .recursive(true)
-                .create(dir)?;
+            private_dir(dir)?;
         }
         ensure!(
             dir.is_dir(),
             "no device at {}. Register or log in first",
             dir.display()
         );
-        let lock = OpenOptions::new()
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let lock = options
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .mode(0o600)
             .open(dir.join("device.lock"))?;
         lock.try_lock().context("this profile is already open")?;
         let store = Self {
@@ -177,10 +195,7 @@ impl Store {
                 !store.path().exists(),
                 "use an empty profile directory for a new device"
             );
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .recursive(true)
-                .create(dir.join("history"))?;
+            private_dir(&dir.join("history"))?;
         }
         Ok(store)
     }
@@ -233,7 +248,7 @@ fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
     tmp.persist(path)?;
-    File::open(parent)?.sync_all()?;
+    sync_dir(parent)?;
     Ok(())
 }
 

@@ -287,7 +287,10 @@ pub async fn run(
         password_file,
     };
     let result = async {
+        #[cfg(unix)]
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        #[cfg(windows)]
+        let mut term = tokio::signal::windows::ctrl_close()?;
         let display = graphics::detect();
         execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
         let mut input = EventStream::new();

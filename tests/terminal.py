@@ -287,6 +287,10 @@ def interactions(work, env, chat, url):
         term.click("/accept")
         term.until("Spruce")
         assert term.probed
+        term.type("\x1b[200~" + r'"C:\Users\Lin Yu\From home.png"' + "\x1b[201~")
+        term.until("Path unavailable here")
+        term.type("\r")
+        assert "From home.png" not in b("history", room)
         b("send", room, "Hawthorn")
         b("send", room, "Rowan")
         term.until("Rowan")
@@ -372,8 +376,29 @@ def graphics_check(a, b, room, picture):
     import base64
     b("send-image", room, picture)
     env = dict(a.env, CHAT_IMAGES="auto")
-    for key in ["TMUX", "TERM_PROGRAM", "LC_TERMINAL", "KONSOLE_VERSION"]:
+    for key in ["TMUX", "TERM_PROGRAM", "LC_TERMINAL", "KONSOLE_VERSION", "WT_SESSION",
+                "VSCODE_INJECTION", "VSCODE_SHELL_INTEGRATION", "VSCODE_IPC_HOOK_CLI"]:
         env.pop(key, None)
+    # Neither a basic Kitty reply nor a Kitty-compatible VS Code session
+    # proves support for virtual placements. SSH may strip TERM_PROGRAM.
+    partial = "\x1b_Gi=31;OK\x1b\\\x1b[?64;4c\x1b[6;20;10t\x1b[0n"
+    for hints, reply, iterm in [
+        (dict(TERM_PROGRAM="vscode"), partial, True),
+        ({}, partial, False),
+        ({}, "\x1b[?64;4c\x1b[0n", False),
+    ]:
+        with contextlib.closing(Terminal(a, env=dict(env, **hints), capabilities=reply)) as term:
+            term.until("Image PNG 96×60")
+            term.until("live")
+            assert b"a=T," not in term.raw and chr(0x10EEEE).encode() not in term.raw
+            if iterm:
+                assert b"1337;File=inline=1" in term.raw
+                term.click("F4 images")
+                term.until("Image previews · Sixel")
+            assert re.search(rb"\x1bP[0-9;]*q.+?\x1b\\", term.raw, re.DOTALL)
+            term.type("\x1bOS")
+            term.until("Image previews · Unicode blocks")
+            term.quit()
     # Respond to the multiplexed query in a different order from priority.
     all_protocols = ("\x1b[?64;4c\x1b]1337;ReportCellSize=20;10;1\x07"
                      "\x1b_Gi=31;OK\x1b\\\x1b_Gi=34,e=T,U=1;OK\x1b\\"

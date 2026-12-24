@@ -255,8 +255,18 @@ async fn health(State(app): State<App>) -> Response {
 }
 
 async fn shutdown() {
-    let mut term = signal::unix::signal(signal::unix::SignalKind::terminate()).expect("SIGTERM");
-    tokio::select! { _=signal::ctrl_c()=>(), _=term.recv()=>() }
+    #[cfg(unix)]
+    {
+        let mut term =
+            signal::unix::signal(signal::unix::SignalKind::terminate()).expect("SIGTERM");
+        tokio::select! { _=signal::ctrl_c()=>(), _=term.recv()=>() }
+    }
+    #[cfg(windows)]
+    {
+        let mut close = signal::windows::ctrl_close().expect("console close handler");
+        let mut stop = signal::windows::ctrl_break().expect("console break handler");
+        tokio::select! { _=signal::ctrl_c()=>(), _=close.recv()=>(), _=stop.recv()=>() }
+    }
 }
 
 pub async fn serve(app: App, listen: SocketAddr) -> Result<()> {

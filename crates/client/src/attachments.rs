@@ -288,7 +288,7 @@ impl Client {
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(dest)
             .context("could not save without overwriting")?;
-        File::open(parent)?.sync_all()?;
+        crate::store::sync_dir(parent)?;
         Ok(file.size)
     }
 }

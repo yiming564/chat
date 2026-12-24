@@ -4,18 +4,18 @@ use super::session::Message;
 use crate::i18n::tr;
 use image::{DynamicImage, RgbaImage};
 use ratatui::layout::Size;
+#[cfg(any(unix, test))]
+use ratatui_image::picker::cap_parser::{Parser, Response};
 use ratatui_image::{
     FontSize, Resize,
-    picker::{
-        ProtocolType::{self, Halfblocks, Iterm2, Kitty, Sixel},
-        cap_parser::{Parser, Response},
-    },
+    picker::ProtocolType::{self, Halfblocks, Iterm2, Kitty, Sixel},
     protocol::{self, Protocol},
 };
+#[cfg(unix)]
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use std::{collections::BTreeMap, env};
+#[cfg(unix)]
 use std::{
-    collections::BTreeMap,
-    env,
     io::{self, Write},
     time::{Duration, Instant},
 };
@@ -26,15 +26,15 @@ struct Capabilities {
     iterm2: bool,
     sixel: bool,
     cell: Option<FontSize>,
-    // A terminal implementing the Kitty feature query can explicitly report
-    // a lack of support for Unicode placeholders even if a basic probe works.
+    // The encoder places virtual images using Unicode placeholders. A
+    // terminal can transmit pixels successfully but print these as text.
     placeholders: Option<bool>,
 }
 
 impl Capabilities {
     fn ordered(&self) -> Vec<ProtocolType> {
         let mut list = vec![];
-        if self.placeholders.unwrap_or(self.kitty) {
+        if self.placeholders == Some(true) {
             list.push(Kitty);
         }
         if self.iterm2 {
@@ -47,6 +47,18 @@ impl Capabilities {
         list
     }
 
+    fn resolve(&mut self, native_kitty: bool, vscode: bool, windows_terminal: bool) {
+        if vscode {
+            self.iterm2 |= self.kitty || self.sixel;
+            self.placeholders = Some(false);
+        } else if native_kitty {
+            self.placeholders.get_or_insert(true);
+        } else if windows_terminal {
+            self.sixel = true;
+        }
+    }
+
+    #[cfg(any(unix, test))]
     fn parse(&mut self, data: &[u8]) {
         let mut parser = Parser::new();
         for &byte in data {
@@ -95,6 +107,7 @@ fn cell(width: u16, height: u16) -> Option<FontSize> {
         .then_some(FontSize::new(width, height))
 }
 
+#[cfg(any(unix, test))]
 fn probe(tmux: bool, native_kitty: bool) -> String {
     let (start, esc, end) = Parser::tmux_start_escape_end(tmux);
     // Kitty added Unicode placeholders in 0.28 but only learned the feature
@@ -111,6 +124,7 @@ fn probe(tmux: bool, native_kitty: bool) -> String {
     )
 }
 
+#[cfg(unix)]
 fn query(tmux: bool, native_kitty: bool) -> io::Result<Vec<u8>> {
     // A device status report terminates the batch.
     let request = probe(tmux, native_kitty);
@@ -141,6 +155,25 @@ fn query(tmux: bool, native_kitty: bool) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+#[cfg(windows)]
+fn windows_capabilities() -> Capabilities {
+    use ratatui_image::picker::{Capability, Picker, cap_parser::QueryStdioOptions};
+    let Ok(picker) = Picker::from_query_stdio_with_options(QueryStdioOptions {
+        timeout_ms: 500,
+        ..Default::default()
+    }) else {
+        return Capabilities::default();
+    };
+    let font = picker.font_size();
+    Capabilities {
+        kitty: picker.capabilities().contains(&Capability::Kitty),
+        sixel: picker.capabilities().contains(&Capability::Sixel),
+        iterm2: picker.protocol_type() == Iterm2,
+        cell: cell(font.width, font.height),
+        placeholders: None,
+    }
+}
+
 #[derive(Clone)]
 pub struct Display {
     order: Vec<ProtocolType>,
@@ -156,10 +189,18 @@ pub fn detect() -> Option<Display> {
     let term = env::var("TERM").unwrap_or_default();
     let program = env::var("TERM_PROGRAM").unwrap_or_default();
     let tmux = term.starts_with("tmux") || program == "tmux" || env::var_os("TMUX").is_some();
+    let vscode = !tmux
+        && (program.eq_ignore_ascii_case("vscode")
+            || (program.is_empty()
+                && term != "xterm-kitty"
+                && (env::var_os("VSCODE_INJECTION").is_some()
+                    || env::var_os("VSCODE_SHELL_INTEGRATION").is_some()
+                    || env::var_os("VSCODE_IPC_HOOK_CLI").is_some())));
     let mut caps = Capabilities::default();
     let order = match mode.as_str() {
         "blocks" => vec![Halfblocks],
         "sixel" => vec![Sixel, Halfblocks],
+        "kitty" if vscode => vec![Iterm2, Halfblocks],
         "kitty" => vec![Kitty, Halfblocks],
         "iterm2" => vec![Iterm2, Halfblocks],
         _ => {
@@ -168,30 +209,32 @@ pub fn detect() -> Option<Display> {
             }
             let native_kitty =
                 term == "xterm-kitty" || (tmux && env::var_os("KITTY_WINDOW_ID").is_some());
+            #[cfg(unix)]
             if let Ok(bytes) = query(tmux, native_kitty) {
                 caps.parse(&bytes);
             }
+            #[cfg(windows)]
+            if !tmux {
+                caps = windows_capabilities();
+            }
+            caps.resolve(
+                native_kitty && !tmux,
+                vscode,
+                !tmux && program.is_empty() && env::var_os("WT_SESSION").is_some(),
+            );
             // Environment hints are unreliable across multiplexers. Never
             // change a user's passthrough settings to force a positive probe.
             if !tmux {
-                caps.kitty |= term == "xterm-kitty";
                 caps.iterm2 |= matches!(
                     program.as_str(),
                     "iTerm.app"
                         | "iTerm2"
                         | "WezTerm"
                         | "mintty"
-                        | "vscode"
                         | "Tabby"
                         | "rio"
                         | "WarpTerminal"
                 ) || env::var("LC_TERMINAL").is_ok_and(|s| s.starts_with("iTerm"));
-                // These terminals may advertise a partial Kitty implementation.
-                if (program == "WezTerm" || env::var_os("KONSOLE_VERSION").is_some())
-                    && caps.placeholders.is_none()
-                {
-                    caps.kitty = false;
-                }
             }
             caps.ordered()
         }
@@ -295,13 +338,28 @@ mod tests {
     fn preference_is_independent_of_reply_order() {
         let mut caps = Capabilities::default();
         caps.parse(b"\x1b[?64;4c\x1b]1337;ReportCellSize=17.50;8.00;2.0\x07\x1b_Gi=31;OK\x1b\\");
-        assert_eq!(caps.ordered(), [Kitty, Iterm2, Sixel, Halfblocks]);
+        assert_eq!(caps.ordered(), [Iterm2, Sixel, Halfblocks]);
         assert_eq!(caps.cell.unwrap().height, 18);
         caps.parse(b"\x1b_Gi=34,e=T;OK\x1b\\");
         assert_eq!(caps.ordered(), [Iterm2, Sixel, Halfblocks]);
         caps.parse(b"\x1b_GU=1,e=T,i=34;OK\x1b\\");
-        assert_eq!(caps.ordered()[0], Kitty);
+        assert_eq!(caps.ordered(), [Kitty, Iterm2, Sixel, Halfblocks]);
         assert_eq!(Capabilities::default().ordered(), [Halfblocks]);
+    }
+
+    #[test]
+    fn partial_kitty_cannot_enable_virtual_images() {
+        let mut caps = Capabilities::default();
+        caps.parse(b"\x1b_Gi=31;OK\x1b\\\x1b[?64;4c");
+        assert_eq!(caps.ordered(), [Sixel, Halfblocks]);
+        caps.resolve(false, true, false);
+        assert_eq!(caps.ordered(), [Iterm2, Sixel, Halfblocks]);
+        let mut windows = Capabilities::default();
+        windows.resolve(false, false, true);
+        assert_eq!(windows.ordered(), [Sixel, Halfblocks]);
+        let mut vscode_no_extension = Capabilities::default();
+        vscode_no_extension.resolve(false, true, true);
+        assert_eq!(vscode_no_extension.ordered(), [Halfblocks]);
     }
 
     #[test]
