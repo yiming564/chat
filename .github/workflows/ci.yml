@@ -1,0 +1,118 @@
+name: Build and publish
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  verify:
+    name: Rust, terminal and deployment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: crates-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Check documentation and Rust
+        run: |
+          python3 tests/docs.py
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+          cargo build --workspace --locked
+
+      - name: Build server image
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="chatd") | .version')
+          docker build --provenance=false --tag chatd:tested \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Run encrypted messaging, terminal and hybrid TLS tests
+        run: |
+          docker pull postgres:18-alpine
+          docker pull valkey/valkey:9-alpine
+          docker pull nginx:stable-trixie
+          python3 tests/integration.py --image chatd:tested --nginx-image nginx:stable-trixie
+          python3 tests/integration.py --image chatd:tested --deployment
+
+      - name: Start the hardened unit on the hosted VM
+        env:
+          CHAT_TEST_RUNNER: ${{ runner.environment }}
+        run: python3 tests/integration.py --hosted-unit
+
+      - name: Save the tested image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker image save chatd:tested -o "${{ runner.temp }}/chatd.tar"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: chatd-${{ github.sha }}
+          path: ${{ runner.temp }}/chatd.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish chatd to GHCR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'yiming564/chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/yiming564/chatd
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chatd-${{ github.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish and pull back both tags
+        run: |
+          docker image load -i "${{ runner.temp }}/chatd.tar"
+          expected=$(docker image inspect --format '{{.Id}}' chatd:tested)
+          for tag in "sha-$GITHUB_SHA" latest
+          do
+            docker tag chatd:tested "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+            docker pull "$IMAGE:$tag"
+            test "$(docker image inspect --format '{{.Id}}' "$IMAGE:$tag")" = "$expected"
+            docker run --rm --network=none "$IMAGE:$tag" --version
+            echo "- Published and verified \`$IMAGE:$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Sign out
+        if: always()
+        run: docker logout ghcr.io
