@@ -11,7 +11,8 @@ Let people register, sign in, navigate and share files without leaving the termi
 - [x] Review the released protocol, renderer, deployment defaults and test harness.
 - [x] Configure [email registration and password login](../adrs/0006-registration-and-login.md) and check multiple accounts.
 - [ ] Complete the interactive registration, login and account selection screens.
-- [ ] Add typed, encrypted attachments with authenticated chunk storage and recovery.
+- [ ] Follow the terminal locale in the TUI and CLI, with English and Simplified Chinese.
+- [x] Add typed, [encrypted attachments](../adrs/0007-encrypted-attachments.md) with authenticated chunk storage and recovery.
 - [ ] Implement mouse controls, completion, file drops, image previews and compact sender groups.
 - [ ] Capture and inspect a high-resolution terminal screenshot for both READMEs.
 - [ ] Check the Rust workspace, real services, pseudo-terminal behavior, deployment and translations.
@@ -25,6 +26,9 @@ Let people register, sign in, navigate and share files without leaving the termi
 | License | Verified the project license against the installed SPDX AGPL-3.0-only text and checked Cargo metadata for four packages. |
 | `python3 tests/integration.py` | Passed through the new loopback SMTP fixture with open and invite-only registration, invalid codes, invitation reuse, multi-account CLI, nine devices, rotation, recovery, WebSockets and terminal interaction. |
 | Rust checks | Strict Clippy and 22 regular Rust tests passed, including canonical local profile paths and SMTP transport policy. |
+| Release binaries with `--capacity` | Verified 2,000 registered accounts, one distribution, two stored messages and 4,000 inbox entries in 555 seconds. |
+| `--files` | Passed encrypted retry after lost chunk and post acknowledgments, consent, history access, image decoding, corrupt download rejection and no-overwrite checks. |
+| `--native --large` | Compared SHA-256 after transferring 1 GiB in 512 requests. Largest request body was 2,097,239 bytes. Rejected one additional byte before upload. |
 
 ## Handoff
 

@@ -15,6 +15,10 @@ def link(env):
     class Control:
         lose_receipt = False
         corrupt_pull = False
+        corrupt_file = False
+        lose_chunk = False
+        chunks = 0
+        max_body = 0
         redirect = False
         before_post = None
         posts = []
@@ -32,7 +36,11 @@ def link(env):
                 self.send_header("Location", "http://" + env["CHAT_LISTEN"] + self.path)
                 self.end_headers()
                 return
-            post = body.startswith(b"\x82\x14")
+            control.max_body = max(control.max_body, len(body))
+            post = body.startswith((b"\x82\x14", b"\x82\x18\x20"))
+            chunk = body.startswith(b"\x82\x18\x1e")
+            if chunk:
+                control.chunks += 1
             if post:
                 control.posts.append(body)
                 if control.before_post:
@@ -44,6 +52,13 @@ def link(env):
                 })
                 response = conn.getresponse()
                 data = response.read()
+                if chunk and control.lose_chunk and response.status == 200:
+                    control.lose_chunk = False
+                    self.close_connection = True
+                    return
+                if control.corrupt_file and body.startswith(b"\x82\x18\x1f") and response.status == 200:
+                    control.corrupt_file = False
+                    data = data[:-1] + bytes([data[-1] ^ 1])
                 if post and control.lose_receipt and response.status == 200:
                     control.lose_receipt = False
                     self.close_connection = True

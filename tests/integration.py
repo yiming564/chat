@@ -178,6 +178,8 @@ def main():
     parser.add_argument("--tls", action="store_true", help="Also run a local hybrid TLS reverse proxy")
     parser.add_argument("--nginx-image", help="Run the TLS checks with this NGINX image")
     parser.add_argument("--hosted-unit", action="store_true", help="Run the systemd service in hosted CI")
+    parser.add_argument("--large", action="store_true", help="Transfer and verify an entire 1 GiB file")
+    parser.add_argument("--files", action="store_true", help="Run attachment tests only")
     parser.add_argument("--capacity", action="store_true", help="Run the opt-in full 2,000-account test")
     parser.add_argument("--deployment", action="store_true", help="Check systemd and a disposable Compose project")
     parser.add_argument("--native", action="store_true", help="Use locally installed PostgreSQL and Valkey")
@@ -226,6 +228,13 @@ def main():
                 assert sql(env,"SELECT count(*) FROM messages") == "2"
                 print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
                 return
+            from attachments import attachment_checks, large_transfer
+            if args.large:
+                large_transfer(work, env, args.bin_dir / "chat")
+                return
+            if args.files:
+                attachment_checks(work, env, args.bin_dir / "chat", url)
+                return
             server_checks(env, server, url)
             if not args.terminal_only:
                 from registration import check_registration
@@ -233,6 +242,8 @@ def main():
             if not args.server_only:
                 from scenarios import exercise
                 exercise(work, env, server, args.bin_dir / "chat", url, restart, args.terminal_only)
+                if not args.terminal_only:
+                    attachment_checks(work, env, args.bin_dir / "chat", url)
             if args.tls or args.nginx_image:
                 from https import secure_checks
                 secure_checks(work, env, server, args.bin_dir / "chat", args.nginx_image)

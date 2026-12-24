@@ -14,6 +14,7 @@
 | [0004 — 成员关系和投递](0004-membership-and-delivery.md) | 0.1.0 | |
 | [0005 — 服务端和终端技术栈](0005-service-and-terminal.md) | 0.1.0 | |
 | [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 尚未发布 | |
+| [0007 — 加密附件](0007-encrypted-attachments.md) | 尚未发布 | |
 
 ## 记录决策
 

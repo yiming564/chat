@@ -100,6 +100,7 @@ impl App {
         s: Session,
         packet: Packet,
         initial: Option<Box<Certificate>>,
+        attachment: Option<attachment::Uploaded>,
     ) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let h = &packet.body.header;
@@ -181,6 +182,13 @@ impl App {
         .bind(&encoded)
         .execute(&mut *tx)
         .await?;
+        if let Some(file) = attachment {
+            ensure!(
+                file.size <= self.settings.max_attachment_bytes,
+                crate::web::invalid("attachment too large")
+            );
+            crate::attachments::commit(&mut tx, device.id, room.id, h.id, file).await?;
+        }
         let visible: Vec<Uuid> = room.members.keys().map(|id| id.uuid()).collect();
         sqlx::query(
             "WITH inbox AS (

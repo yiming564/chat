@@ -1,5 +1,7 @@
 //! Stateful client shared by the CLI and TUI.
 mod account;
+mod attachments;
+pub use attachments::{FileKind, Progress};
 mod network;
 mod profiles;
 mod send;
@@ -17,6 +19,7 @@ pub use store::{Contact, Conversation, Line};
 
 pub struct Client {
     api: Api,
+    progress: tokio::sync::watch::Sender<Option<Progress>>,
     store: Store,
     storage_key: Secret,
     header: Header,
@@ -82,6 +85,7 @@ impl Client {
         let api = Api::device(transport, &state.keys, &header.slot.kdf);
         Ok(Self {
             api,
+            progress: tokio::sync::watch::channel(None).0,
             store,
             storage_key,
             header,

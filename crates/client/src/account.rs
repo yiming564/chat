@@ -34,6 +34,7 @@ impl Setup<'_> {
         let api = Api::device(self.transport, &state.keys, &header.slot.kdf);
         let client = Client {
             api,
+            progress: tokio::sync::watch::channel(None).0,
             store,
             header,
             storage_key,

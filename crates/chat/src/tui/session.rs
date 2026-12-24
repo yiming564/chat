@@ -66,7 +66,7 @@ impl View {
                         .unwrap_or_else(|| "Unknown time".to_owned());
                     messages.push(Message {
                         heading: format!("{}   {clock}", c.handle(row.user)),
-                        text: clean(row.content.display()?),
+                        text: clean(&row.content.display()?),
                         mine: row.user == c.user(),
                         breaks: Vec::new(),
                     });

@@ -14,6 +14,7 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0004 — Membership and delivery](0004-membership-and-delivery.md) | 0.1.0 | |
 | [0005 — Service and terminal stack](0005-service-and-terminal.md) | 0.1.0 | |
 | [0006 — Email registration and password login](0006-registration-and-login.md) | Unreleased | |
+| [0007 — Encrypted attachments](0007-encrypted-attachments.md) | Unreleased | |
 
 ## Recording a decision
 

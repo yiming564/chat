@@ -143,14 +143,19 @@ impl Content {
             body: value.as_bytes().to_vec().into(),
         })
     }
-    pub fn display(&self) -> Result<&str> {
+    pub fn display(&self) -> Result<std::borrow::Cow<'_, str>> {
         ensure!(self.body.len() <= MAX_TEXT, "message is too large");
         match self.r#type {
             1 => {
                 ensure!(!self.body.is_empty(), "empty text");
-                Ok(std::str::from_utf8(&self.body)?)
+                Ok(std::str::from_utf8(&self.body)?.into())
             }
-            _ => Ok("[unsupported message type]"),
+            crate::attachment::FILE | crate::attachment::IMAGE => Ok(self
+                .attachment()?
+                .ok_or_else(|| anyhow::anyhow!("invalid attachment"))?
+                .description()
+                .into()),
+            _ => Ok("[unsupported message type]".into()),
         }
     }
 }

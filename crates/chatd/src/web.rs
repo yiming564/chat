@@ -181,7 +181,13 @@ async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
         Call::Events(id, after) => pack(app.events(s, id, after).await?),
         Call::ChangeRoom(event) => pack(app.change_room(s, *event).await?),
         Call::Stage(id, parts) => unit(app.stage(s, id, &parts).await?),
-        Call::Post(message, certificate) => unit(app.post(s, *message, certificate).await?),
+        Call::Post(message, certificate) => unit(app.post(s, *message, certificate, None).await?),
+        Call::UploadStatus(file) => pack(app.upload_status(s, file).await?),
+        Call::PutChunk(file, index, data) => unit(app.put_chunk(s, file, index, data).await?),
+        Call::Download(message, index) => pack(app.download(s, message, index).await?),
+        Call::PostAttachment(message, certificate, file) => {
+            unit(app.post(s, *message, certificate, Some(file)).await?)
+        }
         Call::Pull(after) => pack(app.pull(s, after).await?),
         Call::Materials(id) => pack(app.materials(s, id).await?),
         Call::Roster(id, hash) => pack(app.roster(s, id, hash).await?),
@@ -261,6 +267,15 @@ pub async fn serve(app: App, listen: SocketAddr) -> Result<()> {
         let mut timer = tokio::time::interval(Duration::from_secs(3600));
         loop {
             timer.tick().await;
+            if sqlx::query(
+                "DELETE FROM uploads WHERE NOT committed AND updated_at<now()-interval '24 hours'",
+            )
+            .execute(&db)
+            .await
+            .is_err()
+            {
+                tracing::warn!("could not clean staged attachments");
+            }
             if sqlx::query(
                 "DELETE FROM batches WHERE NOT committed AND created_at<now()-interval '24 hours'",
             )

@@ -123,3 +123,24 @@ CREATE TABLE IF NOT EXISTS deliveries (
     UNIQUE (account, position),
     UNIQUE (account, message)
 );
+
+-- The upload ID is the eventual message ID. An unfinished upload has no
+-- delivery, expires after a day of inactivity and is never downloadable.
+CREATE TABLE IF NOT EXISTS uploads (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    room uuid NOT NULL REFERENCES rooms(id),
+    device uuid NOT NULL REFERENCES devices(id),
+    size_bytes bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 68719476736),
+    next_index integer NOT NULL DEFAULT 0 CHECK (next_index >= 0),
+    committed boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS unfinished_uploads ON uploads(updated_at) WHERE NOT committed;
+CREATE TABLE IF NOT EXISTS attachment_chunks (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    upload uuid NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+    ordinal integer NOT NULL CHECK (ordinal >= 0),
+    digest bytea NOT NULL CHECK (octet_length(digest) = 64),
+    ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) <= 2097216),
+    UNIQUE (upload, ordinal)
+);

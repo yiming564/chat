@@ -210,4 +210,20 @@ pub enum Call {
     Roster(#[n(0)] Id, #[n(1)] Hash), // BTreeMap<Id, Hash>, empty on a match
     #[n(24)]
     Profiles(#[n(0)] Vec<Id>), // BTreeMap<Id, u64>
+    #[n(29)]
+    UploadStatus(#[n(0)] crate::attachment::Upload), // next chunk index
+    #[n(30)]
+    PutChunk(
+        #[n(0)] crate::attachment::Upload,
+        #[n(1)] u32,
+        #[n(2)] Sealed,
+    ), // ()
+    #[n(31)]
+    Download(#[n(0)] Id, #[n(1)] u32), // Sealed
+    #[n(32)]
+    PostAttachment(
+        #[n(0)] Box<Packet>,
+        #[n(1)] Option<Box<Certificate>>,
+        #[n(2)] crate::attachment::Uploaded,
+    ), // ()
 }

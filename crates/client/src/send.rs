@@ -58,7 +58,17 @@ impl Client {
     }
 
     pub async fn send(&mut self, id: Id, text: &str) -> Result<Id> {
-        let content = Content::text(text)?;
+        self.send_content(id, Id::new(), Content::text(text)?, None)
+            .await
+    }
+
+    pub(crate) async fn send_content(
+        &mut self,
+        id: Id,
+        message: Id,
+        content: Content,
+        prepared: Option<crate::attachments::Prepared>,
+    ) -> Result<Id> {
         self.sync().await?;
         let room = self.room(id)?.clone();
         ensure!(
@@ -100,13 +110,20 @@ impl Client {
                 (sender, Some(sessions), parts)
             }
         };
-        let message = Id::new();
         let packet = sender.encrypt(message, now(), &content)?;
+        let attachment = if let Some(prepared) = prepared {
+            prepared.temp.persist_noclobber(self.spool(message))?;
+            std::fs::File::open(self.store.directory())?.sync_all()?;
+            Some(prepared.file)
+        } else {
+            None
+        };
         self.state.pending = Some(Outbox {
             packet,
             sender,
             sessions,
             parts,
+            attachment,
         });
         if let Err(e) = self.save() {
             self.state.pending = None;
@@ -129,7 +146,16 @@ impl Client {
         let binding = &item.sender.certificate.body.binding;
         let room = binding.room;
         let id = item.packet.body.header.id;
+        let upload = item.attachment;
         let result = async {
+            if let Some(file) = upload {
+                self.upload(attachment::Upload {
+                    room,
+                    message: id,
+                    size: file.size,
+                })
+                .await?;
+            }
             for page in item.parts.chunks(MAX_PAGE) {
                 self.api
                     .submit(Call::Stage(binding.id, page.to_vec()))
@@ -139,8 +165,12 @@ impl Client {
                 .sessions
                 .is_some()
                 .then(|| Box::new(item.sender.certificate.clone()));
+            let packet = Box::new(item.packet.clone());
             self.api
-                .submit(Call::Post(Box::new(item.packet.clone()), cert))
+                .submit(match upload {
+                    Some(file) => Call::PostAttachment(packet, cert, file),
+                    None => Call::Post(packet, cert),
+                })
                 .await
         }
         .await;
@@ -151,6 +181,9 @@ impl Client {
                 self.state.pending = None;
                 self.state.senders.remove(&room);
                 self.save()?;
+                if upload.is_some() {
+                    self.clear_spool(id);
+                }
                 return Err(e.context("send rejected. Synchronize and send again"));
             }
             return Err(e.context(format!(
@@ -162,6 +195,10 @@ impl Client {
             self.state.sessions = pairs;
         }
         self.state.senders.insert(room, item.sender);
-        self.save()
+        self.save()?;
+        if upload.is_some() {
+            self.clear_spool(id);
+        }
+        Ok(())
     }
 }

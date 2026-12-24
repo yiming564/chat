@@ -52,6 +52,8 @@ pub struct Outbox {
     pub sessions: Option<Ratchets>,
     #[n(3)]
     pub parts: Vec<Part<Parcel>>,
+    #[n(4)]
+    pub attachment: Option<attachment::Uploaded>,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -181,6 +183,10 @@ impl Store {
                 .create(dir.join("history"))?;
         }
         Ok(store)
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.dir
     }
 
     fn path(&self) -> PathBuf {

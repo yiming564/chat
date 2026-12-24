@@ -2,7 +2,7 @@
 mod tui;
 
 use anyhow::{Context, Result, ensure};
-use chat_client::{Client, Setup, Transport, profile_path, profiles, select_profile};
+use chat_client::{Client, FileKind, Setup, Transport, profile_path, profiles, select_profile};
 use chat_protocol::{
     Id, MAX_TEXT,
     room::{Action, Room},
@@ -137,6 +137,22 @@ enum Command {
         room: Id,
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
+    },
+    /// Upload a file. Images are detected from decoded bytes by default.
+    SendFile {
+        room: Id,
+        path: PathBuf,
+        /// Suppress inline previews, including for recognized images.
+        #[arg(long)]
+        as_file: bool,
+    },
+    /// Upload a verified image with an encrypted thumbnail.
+    SendImage { room: Id, path: PathBuf },
+    /// Save a file or image from a history position. Never overwrite an existing path.
+    Download {
+        room: Id,
+        position: u64,
+        destination: PathBuf,
     },
     /// Print authenticated messages, newest page first, in delivery order.
     History {
@@ -443,6 +459,30 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             println!("{id}");
         }
         Command::Group { name } => println!("{}", c.action(None, Action::Group(name)).await?),
+        Command::SendFile {
+            room,
+            path,
+            as_file,
+        } => {
+            let kind = if as_file {
+                FileKind::File
+            } else {
+                FileKind::Auto
+            };
+            println!("{}", c.send_file(room, &path, kind).await?);
+        }
+        Command::SendImage { room, path } => {
+            println!("{}", c.send_file(room, &path, FileKind::Image).await?)
+        }
+        Command::Download {
+            room,
+            position,
+            destination,
+        } => {
+            c.sync().await?;
+            let n = c.download(room, position, &destination).await?;
+            println!("Saved {n} bytes");
+        }
         Command::Send { room, text } => println!("{}", c.send(room, &read_text(text)?).await?),
         Command::History {
             room,
@@ -458,7 +498,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
                     "{}\t{}\t{}",
                     line.position,
                     c.handle(line.user),
-                    clean(line.content.display()?).replace('\n', "\n\t\t")
+                    clean(&line.content.display()?).replace('\n', "\n\t\t")
                 );
             }
             if offset == 0 && limit > 0 {
