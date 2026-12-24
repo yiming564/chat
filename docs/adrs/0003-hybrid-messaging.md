@@ -1,5 +1,7 @@
 # ADR-0003 — Hybrid messaging suite and archive
 
+[简体中文](../zh-CN/adrs/0003-hybrid-messaging.md)
+
 - **Decided on** 2026-12-24
 - **Supersedes** None
 

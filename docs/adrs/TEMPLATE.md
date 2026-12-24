@@ -1,5 +1,7 @@
 # ADR-NNNN — Decision title
 
+[简体中文](../zh-CN/adrs/TEMPLATE.md)
+
 - **Decided on** YYYY-MM-DD
 - **Supersedes** None
 

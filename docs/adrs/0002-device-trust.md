@@ -1,5 +1,7 @@
 # ADR-0002 — Account and device trust
 
+[简体中文](../zh-CN/adrs/0002-device-trust.md)
+
 - **Decided on** 2026-12-24
 - **Supersedes** None
 

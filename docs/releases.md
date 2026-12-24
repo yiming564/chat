@@ -1,5 +1,7 @@
 # Git and releases
 
+[简体中文](zh-CN/releases.md)
+
 ## Between releases
 
 Keep work in local Git commits. Group related changes together and use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Start the subject with a type, an optional scope in parentheses, and a short description.

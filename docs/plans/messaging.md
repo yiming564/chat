@@ -1,5 +1,7 @@
 # Plan for encrypted messaging
 
+[简体中文](../zh-CN/plans/messaging.md)
+
 ## Objective
 
 Agree on the [first client and server](../specs/messaging.md) and verify the complete multi-device messaging workflow. Record decisions and checks here as work progresses.
@@ -15,9 +17,9 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [x] Review the consolidated plan, including case-sensitive usernames, public display names, dual signatures, short sessions and WebSocket update hints.
 - [x] Set up the Cargo workspace and verify the protocol primitives, account state, room policy and both ratchets.
 - [x] Implement and verify the server and client, including API integration.
-- [ ] Provide English and Simplified Chinese documentation with cross-linked GitHub landing pages.
-- [ ] Configure GitHub Actions, push the completed work to the authorized repository and check GHCR publication of `ghcr.io/yiming564/chatd` with latest and commit tags.
-- [ ] Exercise the deployment paths, document limitations and verify release readiness.
+- [x] Provide English and Simplified Chinese documentation with cross-linked GitHub landing pages.
+- [x] Configure GitHub Actions to build, test, publish and pull back `ghcr.io/yiming564/chatd` with latest and commit tags.
+- [x] Exercise the deployment paths, document limitations and verify release readiness.
 
 ## Implementation checkpoints
 
@@ -62,11 +64,16 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | `python3 tests/integration.py` | Passed with Docker-hosted PostgreSQL 18 and Valkey 9, a local relay and separate CLI processes. Tested private backlog release, group history boundaries, simultaneous sends, approval, revocation, password changes, recovery and exactly 1 MiB of UTF-8 text. |
 | Headless terminal verification | Passed in a Linux pseudo-terminal. Confirmed default TUI entry, real WebSocket updates, sending, modal navigation, device lock and terminal restoration. Ratatui rendering tests cover Unicode, narrow sizes, draft separation and history scrolling. |
 | `cargo test -p chat-protocol --test capacity -- --nocapture` | Passed with 2,000 account wraps and 1,999 live X-Wing controls across 32 requests. All recipients decrypted a common message. Initial staging used 10,683,098 CBOR bytes, the largest stage 342,102 bytes. A later 1 MiB text POST used 1,052,109 bytes. |
-| Workspace verification | Formatting, strict Clippy, locked build and 18 Rust tests passed. |
+| `python3 tests/integration.py --capacity` | Passed on disposable PostgreSQL and Valkey with 2,001 real account activations. After 2,000 accounts joined, the server refused another invitation. Two sends took 6.84 s including the first distribution. A cold reader verified the history in 2.66 s. One period, two ciphertexts and 4,000 delivery entries were committed. Total time was 562.16 s in a local debug build. This was sequential enrollment, with no claim about concurrent users. |
+| Workspace verification | Formatting, strict Clippy, locked build and 20 regular Rust tests passed. The opt-in full room test passed separately. |
 | `python3 tests/integration.py --image chatd:local --tls` | Passed with a locally built image and NGINX. Included nine devices, recovery of unread history, signed fallback rotation, authenticated password changes across devices, lost-response retries, malformed delivery, stale roster rejection, restart and live reconnect. |
 | TLS fixture | Both native NGINX and `nginx:stable-trixie` passed HTTP and WebSocket tests using the deployment configuration. Confirmed TLS 1.3, X25519MLKEM768 and AES-256-GCM in server logs, rejection of a missing CA and a classical-only proxy, and 1 MiB transmission. |
 | `python3 tests/integration.py --deployment` | Passed with Compose and `systemd-analyze verify` against a staged installation. Confirmed UID 65532, activation and history recovery after recreating the stack. The local PID 1 is not systemd. No host unit was installed or started. |
+| Database restore | The Compose test restored a custom-format dump to a second database, launched an isolated relay and recovered a message with a fresh device. |
+| Bilingual documentation | `python3 tests/docs.py` passed for 19 English and Simplified Chinese pairs, local links, headings, commands and the terminal preview. |
+| GitHub workflow | Actionlint 1.7.12 passed in a disposable container. The workflow pins third-party steps to verified commits and isolates package write permission. |
+| Profile update and offline behavior | Cross-device profile changes, private room titles and group member display names passed CLI integration checks. Explicit offline reads have no network unlock path. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next verify the publishing workflow and the two language editions. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. The user approved 0.1.0 for the first release after verification.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. The user approved 0.1.0 and a push to `https://github.com/yiming564/chat.git` after local checks. The release commit triggers [Build and publish](https://github.com/yiming564/chat/actions/workflows/ci.yml). Consult that run for the publication result and the pull-back checks on `latest` and `sha-<full commit>`. The protocol still needs independent review.

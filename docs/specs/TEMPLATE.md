@@ -1,5 +1,7 @@
 # Feature name
 
+[简体中文](../zh-CN/specs/TEMPLATE.md)
+
 ## Goal
 
 <!-- Who needs this change? What should they be able to do? -->

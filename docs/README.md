@@ -1,5 +1,11 @@
 # Documentation map
 
+[简体中文](zh-CN/README.md)
+
+- [Client guide](client.md) for activation, messaging, identity checks and recovery.
+- [Deployment guide](deploy.md) for Docker Compose, systemd, NGINX and backups.
+- [Development guide](development.md) for builds, verification and GitHub Actions.
+
 Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map current when directories or workflows change.
 
 | Location | Purpose |

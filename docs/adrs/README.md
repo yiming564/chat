@@ -1,5 +1,7 @@
 # Architecture decision records
 
+[简体中文](../zh-CN/adrs/README.md)
+
 Use an ADR to explain a choice that affects future work, such as a public interface, storage model, or dependency that would be costly to replace.
 
 ## Decision index

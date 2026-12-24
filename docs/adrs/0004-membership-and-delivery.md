@@ -1,5 +1,7 @@
 # ADR-0004 — Membership and delivery
 
+[简体中文](../zh-CN/adrs/0004-membership-and-delivery.md)
+
 - **Decided on** 2026-12-24
 - **Supersedes** None
 

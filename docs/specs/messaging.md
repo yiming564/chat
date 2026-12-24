@@ -1,5 +1,7 @@
 # Encrypted messaging
 
+[简体中文](../zh-CN/specs/messaging.md)
+
 ## Goal
 
 Run a single-domain messaging service and use it from a Rust terminal client on multiple devices, including during a change of device. The initial implementation is experimental. The combination of cryptographic protocols requires independent review before production use.

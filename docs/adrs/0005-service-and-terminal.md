@@ -1,5 +1,7 @@
 # ADR-0005 — Service and terminal stack
 
+[简体中文](../zh-CN/adrs/0005-service-and-terminal.md)
+
 - **Decided on** 2026-12-24
 - **Supersedes** None
 
@@ -13,7 +15,7 @@ Use a Rust 2024 Cargo workspace. Use Tokio, Axum, SQLx with PostgreSQL 18 or lat
 
 Run `chatd` on loopback behind an external [NGINX TLS proxy](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve). Provide a [Linux host network](https://docs.docker.com/engine/network/drivers/host/) Docker deployment and a systemd unit. Use rustls with TLS 1.3 and X25519MLKEM768 only for HTTPS and WSS. Support conventional CA certificates and private trust anchors. Cleartext HTTP and WS are restricted to loopback. Disable redirects and implicit proxying of loopback traffic.
 
-Run `chat` without a subcommand to enter a Ratatui and Crossterm terminal interface. Use Clap for commands, including initial activation, device management, recovery and scripting. Both modes share the same client state machine. Keep repository content and interface text in English.
+Run `chat` without a subcommand to enter a Ratatui and Crossterm terminal interface. Use Clap for commands, including initial activation, device management, recovery and scripting. Both modes share the same client state machine. Keep the interface in English. Maintain English and Simplified Chinese editions of human-facing documentation.
 
 ## Alternatives
 

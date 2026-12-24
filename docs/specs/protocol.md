@@ -1,6 +1,8 @@
 # Messaging protocol design
 
-This document describes the proposed wire behavior for the [first client and server](messaging.md). The [hybrid suite](../adrs/0003-hybrid-messaging.md) and [account trust model](../adrs/0002-device-trust.md) define the cryptographic boundaries. The composition is experimental and has not been independently audited.
+[简体中文](../zh-CN/specs/protocol.md)
+
+This document describes the implemented wire behavior for the [first client and server](messaging.md). The [hybrid suite](../adrs/0003-hybrid-messaging.md) and [account trust model](../adrs/0002-device-trust.md) define the cryptographic boundaries. The composition is experimental and has not been independently audited.
 
 ## Threat model
 
@@ -10,7 +12,9 @@ An authorized member can retain and disclose messages. Endpoint compromise expos
 
 ## Encoding and authentication
 
-Use a single versioned CBOR object per HTTP body. Assign stable numeric positions in definite-length arrays and use byte strings for binary data. Require exact, bounded encodings, including UUIDv7 identifiers, and reject trailing bytes. The [CBOR deterministic encoding rules](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) guide signed and authenticated inputs. Include the protocol version and a separate purpose label for every signature, key derivation and authenticated-encryption context.
+The request discriminants are defined in [api.rs](../../crates/protocol/src/api.rs). Use one CBOR object per HTTP body with the version in the endpoint path. Send RPCs to `POST /v1/rpc` with `Content-Type: application/cbor`. Responses use the same media type, including structured RPC errors. Use `GET /v1/notify` for a WebSocket carrying a CBOR sync hint. `GET /healthz` returns the CBOR string `chat-v1` on success. A frame may contain at most 4 MiB. Pages have at most 128 entries. Login challenges expire after 60 seconds and successful device sessions after 15 minutes.
+
+Assign stable numeric positions in definite-length arrays and use byte strings for binary data. Require exact, bounded encodings, including UUIDv7 identifiers, and reject trailing bytes. The [CBOR deterministic encoding rules](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) guide signed and authenticated inputs. Include the protocol version and a separate purpose label for every signature, key derivation and authenticated-encryption context.
 
 1. Provision a username and issue a short-lived high-entropy single-use activation secret. Persist only its digest.
 2. The first device creates an account root, a recovery encryption key and independent device keys. It protects account secrets with a random master key and an Argon2id password slot. It derives separate local storage keys for each device from the same master. The client submits a signed initial device record and encrypted recovery data. Activation consumes the reservation atomically.
@@ -22,11 +26,17 @@ Use a single versioned CBOR object per HTTP body. Assign stable numeric position
 
 Use independent salts and nonces. The first unlock slot uses the memory-constrained [RFC 9106 Argon2id settings](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4) of 64 MiB, three passes and four lanes. Bind the slot version, KDF parameters, salt and account identity to the authenticated wrap. Check supported KDF parameters before allocating memory. A wrong password must fail authentication before any profile or recovery state is replaced.
 
-The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. To change the password, prove knowledge of the existing password and unwrap the master key, then sign a fresh slot around that same key. The service checks the prior vault revision and the account root signature. Pairing, device removal and profile updates do not replace the slot. The service cannot reset a forgotten password. Old snapshots of a slot can still unlock the same master with the old password.
+The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. To change the password, prove knowledge of the existing password and unwrap the master key, then sign a fresh slot around that same key. The service checks the prior vault revision and the account root signature. Pairing, device removal and profile updates do not replace the slot. The service cannot reset a forgotten password. Password proof keys and wraps can be checked offline by a holder of the complete vault. Choose a strong unique password. The device login challenge includes the current slot parameters so a stale profile asks its owner to reopen with the new password. Replacing the slot does not erase previously downloaded copies. Old snapshots of a slot can still unlock the same master with the old password.
 
 ## Distribution at scale
 
 Prepare per-device controls and per-account archive wraps in bounded pages. Commit to all of them with one signed distribution root. Provide a proof of inclusion for each delivered part so a recipient can verify its own control and archive wrap without downloading the other participants' ciphertexts. Bind every part to the sending period and target. Stage partial batches out of sight of recipients. Check completeness, current membership and the sender's authorization before the first message makes the distribution visible.
+
+## Rotation and overhead
+
+Bootstrap a room's device pair with a signed one-time X-Wing prekey. A pool of 32 is replenished below half capacity. When exhausted, use a separate signed fallback. Replace the fallback on sync after use or after seven days. An asymmetric step mixes an X-Wing shared secret into the control root on a change of direction. Same-direction controls advance an HMAC-SHA-512 chain. Concurrent starts can establish two sessions. Each side chooses the smaller session ID for later sends. The ordered inbox supplies previous controls before later ones. There is no skipped-key store for unordered transport.
+
+Each device starts a fresh room sending period after 100 messages, seven days or any change to the room revision or device roster. An unchanged aggregate roster digest lets the sender reuse the verified directory cache. The service still recomputes the digest inside the write transaction. A sender signs every message with Ed25519 and ML-DSA-65. A five-byte text produced a 3,528-byte signed CBOR packet, including 3,373 signature bytes. At 2,000 accounts with one device each, [the capacity test](../../crates/protocol/tests/capacity.rs) stages 3,999 parts in 32 requests, about 10.2 MiB before prekey fetches and transport overhead. Other messages in that period reuse the distribution.
 
 ## Sending
 
@@ -47,6 +57,8 @@ Hold private messages for a pending recipient until they accept. Keep device rat
 Read an ordered, paginated account delivery stream. Verify the corresponding historical device and room authorizations, the device signature over the period and both sender signatures. An originally addressed device obtains the sender chain from its ratchet control. A new device restoring past messages opens the account archive wrap and only the requested individual message keys. An authentication error on live traffic must not trigger an archive fallback.
 
 Verify all authenticated data before saving new message history, trust records, chain state and the cursor. A message with an unknown content type must never be interpreted as plain text. A duplicate delivery must not advance a chain twice. A revoked or removed device cannot authorize new sends.
+
+The local cache uses an exclusive writer lock. Its routing header contains the origin, username, device ID and password slot. An authenticated encrypted state file stores device secrets, ratchets, trust pins, a replay index, cursor and at most one pending envelope. History uses a separately authenticated file per delivery position. Temporary files are flushed and renamed before the directory is synchronized. If a write is interrupted, an unindexed history file can be rewritten on the next successful delivery. Losing this directory loses local verification badges. A new device must check contact fingerprints again.
 
 ## Verification goals
 

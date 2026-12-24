@@ -1,5 +1,7 @@
 # ADR-0001 — Room encryption
 
+[简体中文](../zh-CN/adrs/0001-room-encryption.md)
+
 - **Decided on** 2026-12-24
 - **Supersedes** None
 

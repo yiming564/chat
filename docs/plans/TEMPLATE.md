@@ -1,5 +1,7 @@
 # Plan for a change
 
+[简体中文](../zh-CN/plans/TEMPLATE.md)
+
 ## Objective
 
 <!-- State the outcome and link to the relevant spec and ADRs. -->
