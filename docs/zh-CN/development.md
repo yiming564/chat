@@ -31,11 +31,26 @@ python3 tests/integration.py --image chatd:local --deployment
 
 `--native` 使用本机已有的 PostgreSQL 和 Valkey。`--tls` 使用本地支持混合 TLS 的 NGINX。部署测试需要本机已有 PostgreSQL 18 Alpine 和 Valkey 9 Alpine 镜像，前面的联调命令会按需下载。执行 `cargo build --workspace --release --locked` 后，可用 `--bin-dir target/release` 选择优化构建。
 
-[协议容量测试](../../crates/protocol/tests/capacity.rs)在人数上限生成分发材料，逐个验证所有接收者能解密同一条消息。用 `python3 tests/integration.py --capacity` 执行完整服务测试。按正常激活速率创建 2,001 个独立账号，将 2,000 个账号加入带签名的房间，验证超出上限的成员被拒绝。发送两条实际消息，共享一个周期，生成 4,000 条有序投递。延迟同步的客户端验证全部历史。该测试约需十分钟，在 CI 外单独运行。衡量的是顺序注册和分发能力，未模拟并发登录。[联调套件](../../tests/integration.py)使用真实客户端、数据库和伪终端，并检查故障恢复。具体结果和限制见[验证记录](plans/messaging.md#验证记录)。
+使用 `--onboarding`、`--terminal-only`、`--server-only` 或 `--files` 缩小[联调套件](../../tests/integration.py)的范围。终端测试使用真实二进制和伪终端，协商图形能力，检查 Kitty 像素与占位、iTerm2 和 Sixel 序列以及 Unicode 降级。SMTP 邮件投递至临时回环收件箱。结果和限制见[验证记录](plans/terminal.md#验证)。
+
+三项额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。
+
+```sh
+cargo build --workspace --release --locked
+python3 tests/integration.py --bin-dir target/release --capacity
+python3 tests/integration.py --bin-dir target/release --large
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
+```
+
+常规套件中的[协议容量测试](../../crates/protocol/tests/capacity.rs)逐个验证所有接收者能解密同一条消息。完整 `--capacity` 测试通过邮箱验证注册 2,001 个账号，将 2,000 个账号加入同一房间并检查超员拒绝。两条实际消息共享一个周期，生成 4,000 条有序投递。延迟同步的客户端会验证全部历史。测试约需十分钟，衡量顺序注册和分发能力，未模拟并发登录。
+
+`--large` 需要 Python 3.11 以上版本和数 GiB 可用磁盘与内存，供加密上传、下载和临时 PostgreSQL 存储使用。测试会拒绝超过默认上限 1 字节的文件，将 1 GiB 分 512 块传输，测量最大请求体并比对原件和下载件的 SHA-256 摘要。
 
 ## 更新界面
 
-[终端预览](../assets/terminal.svg)使用虚构数据确定性渲染。有意调整界面后，重新生成 SVG 并检查差异。
+界面文案维护英文和简体中文两个版本。CLI 和 TUI 共用[语言环境工具](../../crates/chat/src/i18n.rs)，保持命令关键字和脚本输出稳定。
+
+[终端预览](../assets/terminal.svg)来自使用虚构数据的 [Ratatui 测试画面](../../crates/chat/src/tui/preview.rs)。渲染器在固定网格中放置 DejaVu Sans Mono 字形轮廓，并嵌入[字体许可证](../assets/DejaVu-LICENSE.txt)。请保持等比缩放。有意调整界面后，重新生成 SVG 并检查差异。
 
 ```sh
 UPDATE_TERMINAL_PREVIEW=1 cargo test --locked -p chat terminal_preview

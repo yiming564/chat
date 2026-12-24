@@ -8,7 +8,7 @@ Use one Linux host, one public origin and a single `chatd` process. The relay ke
 
 The [Compose file](../compose.yaml) uses Linux host networking. PostgreSQL, Valkey and the relay bind only to `127.0.0.1`. There are no published container ports. Use Docker Engine 25+ with current Compose for [health check start intervals](https://docs.docker.com/reference/dockerfile/#healthcheck).
 
-Run from a checkout with OpenSSL available. The setup script generates three independent random passwords in `.env` with mode `0600`. It refuses to replace an existing file. Back this file up privately.
+Run from a checkout with OpenSSL available. The setup script generates three independent random passwords in `.env` with mode `0600`. It refuses to replace an existing file. Back this file up privately. Configure [registration and email](#registration-and-email) before creating accounts.
 
 ```sh
 sh deploy/init-env.sh
@@ -67,20 +67,44 @@ Use `sudo journalctl -u chatd` for logs. To administer from the same environment
 ```sh
 sudo systemd-run --quiet --wait --pipe --collect \
   --property=EnvironmentFile=/etc/chat/chatd.env \
-  /usr/local/bin/chatd register maya
+  /usr/local/bin/chatd invite
 ```
 
-## Administration
+## Registration and email
+
+Set these values in Compose's private `.env` or in `/etc/chat/chatd.env` for systemd. This example uses a local mail relay. Replace the sender address. Run `docker compose up -d --wait` or `sudo systemctl restart chatd` after changing settings.
+
+```dotenv
+CHAT_REGISTRATION=invite
+CHAT_MAX_ATTACHMENT_MIB=1024
+CHAT_SMTP_HOST=127.0.0.1
+CHAT_SMTP_PORT=25
+CHAT_SMTP_SECURITY=plain
+CHAT_SMTP_FROM=chat@example.org
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `CHAT_REGISTRATION` | `invite` (default) requires a one-time administrator invitation. `open` allows registration without one. Both require email verification. |
+| `CHAT_MAX_ATTACHMENT_MIB` | Maximum original file size in MiB, from 1 through 65,536. Default 1,024. Each request contains at most one 2 MiB data chunk plus CBOR and authentication overhead. |
+| `CHAT_SMTP_HOST`, `CHAT_SMTP_FROM` | SMTP host and sender address. With no host, registration is disabled. Existing users can still log in. |
+| `CHAT_SMTP_SECURITY`, `CHAT_SMTP_PORT` | `tls` uses implicit TLS on 465 by default. `starttls` requires a TLS upgrade on 587. `plain` defaults to 25 and requires a numeric loopback address. A port override is optional. |
+| `CHAT_SMTP_USERNAME`, `CHAT_SMTP_PASSWORD` | Supply both when the relay requires authentication. Omit both otherwise. |
+
+For direct TLS mail delivery, the SMTP peer must support TLS 1.3, `X25519MLKEM768` and `TLS_AES_256_GCM_SHA384` with a trusted certificate. The shipped systemd unit limits network access to loopback. A local SMTP relay can handle onward mail. The mail service sees each registration address and code. The client is the only component that handles the account password.
+
+### Invitations
 
 ```sh
-docker compose exec chatd chatd register maya
-docker compose exec chatd chatd reissue maya
+docker compose exec chatd chatd invite
 docker compose exec chatd chatd users
 ```
 
-`register` reserves an exact username and prints a one-time activation code. `reissue` invalidates the previous code for an **unclaimed** username. Both codes have a 24-hour lifetime. Only use `reissue` when a replacement is needed. Keep the output private. `users` shows reservation and activation state. There is no password reset operation. The first client generates the account identity and keys.
+Only the operator with administrative CLI access can issue a ten-character invitation. Share it privately. It expires in 24 hours. Successful registration consumes it atomically. A username collision leaves it usable. `users` lists registered usernames and retained email addresses. Protect its output. A user signs in by username. Email never grants a password reset.
 
-For a standalone relay use `chatd migrate` to apply the idempotent schema before the first administrative command. `chatd serve` applies it automatically. All devices need reasonably synchronized clocks for authentication, pairing and key rotation.
+An email code has six digits and expires after ten minutes or five wrong attempts. Requesting another code supersedes the previous one. A successful verification grants 15 minutes to create the account. The relay permits one mail request per address per 30 seconds, six per hour per address and 240 per minute globally. The test inbox in the [local demo](../README.md#try-it-locally) prints codes and accepts only test addresses. Keep it out of real deployments.
+
+For a standalone relay run `chatd migrate` before the first administrative command. `chatd serve` applies the idempotent schema automatically. Synchronize device clocks for authentication and key rotation.
 
 ## Reverse proxy
 
@@ -98,7 +122,7 @@ Check `GET /healthz` for HTTP 200 with a CBOR string `chat-v1`. Forward `POST /v
 
 ## Backups and upgrades
 
-Back up the **whole database** using normal PostgreSQL tools. Keep the backups private even though they hold encrypted envelopes. They also contain usernames, routing data, public records and password verification material. Protect the keys to your server and the reverse proxy separately. Valkey can restart without losing committed messages. Clients must reauthenticate and some pending pairings may need renewing.
+Back up the **whole database** using normal PostgreSQL tools. Keep the backups private even though they hold encrypted envelopes. They also contain registration email addresses, usernames, routing data, public records and password verification material. Protect the keys to your server and the reverse proxy separately. Valkey can restart without losing committed messages. Clients reauthenticate automatically. Pending email verifications and registration tickets must be restarted. Include attachment tables in every backup and reserve space for PostgreSQL WAL.
 
 ```sh
 umask 077
@@ -107,3 +131,9 @@ docker compose exec -T postgres pg_restore --list < "$HOME/chat.dump"
 ```
 
 Keep dumps outside the working tree. Test restoration into an isolated, empty database with the same role names. An old database snapshot can conflict with later local signed histories. Never roll back a live client profile to reuse old ratchets. Before upgrading, read the [changelog](../CHANGELOG.md). Interfaces and stored formats can change without compatibility before 1.0. Preserve originals and test with new directories before migrating any real data.
+
+### Upgrading a 0.1.0 installation
+
+Stop the old relay after completing pending sends. Back up PostgreSQL and configure SMTP. Upgrade the service and all clients together. The database migration retains registered accounts and disables unused reservations. These accounts can sign in without retroactive email verification. Old activation and device pairing commands are gone.
+
+Each client signs in again to create a new local profile and restore delivered messages. Old single-account state remains untouched. Preserve it for unsent messages and trust records. Check `chat devices` and revoke old devices that are no longer in use. Recheck fingerprints on the new profile.

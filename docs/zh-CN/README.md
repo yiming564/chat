@@ -2,7 +2,7 @@
 
 [English](../README.md) · [项目首页](../../README.zh-CN.md)
 
-- [客户端指南](client.md)介绍激活、聊天、身份核验和恢复。
+- [客户端指南](client.md)介绍注册、多账号、附件、身份核验和恢复。
 - [部署指南](deploy.md)涵盖 Docker Compose、systemd、NGINX 和备份。
 - [开发指南](development.md)介绍构建、验证和 GitHub Actions。
 
@@ -20,8 +20,7 @@
 
 - [首版客户端和服务端](specs/messaging.md)包含面向用户的行为和验收标准。
 - [消息协议设计](specs/protocol.md)说明信任边界、密钥分发和历史恢复。
-- [实施计划](plans/messaging.md)记录决策、阶段成果和验证情况。
-
+- [首版实施计划](plans/messaging.md)记录原始阶段成果和验证情况。
 - [终端注册登录和附件](plans/terminal.md)记录注册、文件分享、终端交互和截图进展。
 
 ## 实施变更

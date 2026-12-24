@@ -8,24 +8,25 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 
 ## Scope
 
-- The administrator provisions usernames using the server CLI. A one-time activation code enrolls the first device. Clients generate account and device secrets locally. Subsequent authentication uses device signatures. The service holds no account password.
+- Support open or invitation-only [email registration](../adrs/0006-registration-and-login.md). Only an administrator can issue a short invitation. Verify an emailed OTP before collecting the username, display name and password. Retain the email. Login uses an exact username. Clients generate account and device secrets locally. Subsequent authentication uses device signatures. The service holds no account password.
 - Keep the unique username used for account lookup separate from the display name shown in conversations. Use case-sensitive exact matching for lookup and uniqueness. Allow ASCII letters and digits, with only `.`, `_` and `-` as punctuation. Display names are public, mutable, non-unique and support Unicode. Show the username alongside the display name in trust decisions.
 - Use [one room model](../adrs/0001-room-encryption.md) for private and group messages. The application interprets the room type. Sender Keys protect message bodies for both kinds of room. Pairwise device Double Ratchet sessions carry key distribution and rotation controls.
-- Each encrypted message has a type. The first supported content is plain text of up to 1 MiB (1,048,576 UTF-8 bytes). Rich text, browser registration, web and desktop clients are future work.
-- Support [multiple devices per account](../adrs/0002-device-trust.md), device replacement and encrypted history migration. An active device can authorize another device. Use long-lived end-to-end encrypted backups on the service as the sole history transfer mechanism.
+- Each encrypted message has a type. Support plain text of up to 1 MiB (1,048,576 UTF-8 bytes), [files and decoded images](../adrs/0007-encrypted-attachments.md). Default to 1 GiB per attachment, transferred in encrypted 2 MiB chunks. Rich text, browser registration, web and desktop clients are future work.
+- Support [multiple devices per account](../adrs/0006-registration-and-login.md), device replacement and encrypted history migration. Password login on a fresh profile signs a device addition with the account root. It requires no action from an existing device. Use long-lived end-to-end encrypted backups on the service as the sole history transfer mechanism.
 - Require only a username and account password for full recovery. An Argon2id password slot wraps a random account master key. This single password unlocks local state and encrypted account data. There is no device password or separate recovery code. A user who knows the existing password can change it without changing the master key. Losing the only password leaves no server-assisted reset procedure.
 - Pin the account fingerprint on first use. Offer out-of-band verification and block a changed root key.
 - Do not impose a fixed per-account cap on active devices. Page or batch large device operations.
 - Each sending device replaces its room Sender Keys after 100 messages or seven days, whichever comes first. Room membership and device changes force replacement before the next message.
-- The service sees usernames, device public records, room types and titles, membership, senders, timing and ciphertext sizes. It cannot see the protected message type or text. Anonymous routing is outside this version.
+- The service sees retained registration addresses, attachment access and size, usernames, device public records, room types and titles, membership, senders, timing and ciphertext sizes. It cannot see the protected message type or text. Anonymous routing is outside this version.
 - Use the [hybrid messaging suite](../adrs/0003-hybrid-messaging.md) and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
 - Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.
-- Provide Docker and systemd [deployment options](../adrs/0005-service-and-terminal.md) for `chatd` and one Rust executable `chat` with CLI and TUI modes. The service listens on loopback only. An external reverse proxy terminates HTTPS.
-- Open the TUI by default. Support switching rooms, sending and receiving, scrolling, unread indicators, group operations and identity verification. Provide CLI access to activation, pairing, revocation, recovery and scriptable messaging.
+- Provide Docker and systemd [deployment options](../adrs/0008-terminal-interaction.md) for `chatd` and one Rust executable `chat` with CLI and TUI modes. The service listens on loopback only. An external reverse proxy terminates HTTPS.
+- Open the TUI by default. Support registration, login, simultaneous accounts in separate processes, keyboard and mouse control, slash-command completion, file drops with confirmation, image previews, unread counts, group operations and identity verification. The CLI supports setup, revocation, recovery and scripted messaging. Both modes follow the terminal locale with English and Simplified Chinese.
+- Show the sender once per consecutive group of messages per day. Use a blank line between senders and a local time on each message. Show the full date, seconds and zone offset on demand.
 
 ## Private rooms
 
-An exact username opens a conversation request. The initiator can send encrypted text immediately. The recipient sees the identity and a choice to accept or block. Do not display the text or its preview before acceptance. After acceptance deliver the waiting messages in order. Blocking prevents the initiator from opening a replacement private room to contact the recipient.
+An exact username opens a conversation request. The initiator can send encrypted messages immediately. The recipient sees the identity and a choice to accept or block. Do not display the text or its preview before acceptance. After acceptance deliver the waiting messages in order. Blocking prevents the initiator from opening a replacement private room to contact the recipient.
 
 ## Group rooms
 
@@ -41,10 +42,12 @@ Rotate the account archive keys and affected room sender material when revoking 
 
 ## Acceptance criteria
 
-- Two users can activate devices, request a private conversation, accept it and exchange encrypted text. A blocked request reveals no text. The administrator cannot read message contents from the service.
+- Two users can verify email addresses, request a private conversation, accept it and exchange encrypted text. A blocked request reveals no text. The administrator cannot read message contents from the service.
 - Three users can invite, accept and exchange group text through the same room encryption and delivery path. Only the current owner can remove someone else, transfer ownership or dissolve the group.
 - Enforce the 2,000-member and 1 MiB limits at their boundaries. Exercise a user with more than eight active devices.
 - Other authorized devices of the sender and recipients receive messages. A replacement device can import history without reusing an existing device's active ratchet state.
 - A recipient can recover a message from the service after losing all devices before receiving that message. New traffic following a revocation uses fresh archive and sender material.
 - A non-loopback cleartext endpoint is rejected. Invalid messages fail without advancing trusted cryptographic state.
+- Exercise the 1 GiB boundary, interrupted transfer, failed authentication, delayed delivery and attachment recovery. Check decoded content independent of the filename.
+- Test both languages in a pseudo-terminal and verify Kitty, iTerm2, Sixel, Unicode and text-only rendering in priority order.
 - Both deployment modes include reproducible instructions and documented checks.

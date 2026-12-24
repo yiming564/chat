@@ -23,41 +23,47 @@
 
 ## 能做什么
 
-- **直接在终端收发消息。** 运行 `chat` 进入 TUI，也可用同一个程序编写脚本。WebSocket 负责通知更新，HTTP 传输 CBOR 消息。
-- **决定是否接收私聊。** 用区分大小写的 `@username` 查找用户，查看公开昵称并核验指纹。接受请求前不会显示正文。
-- **用统一的房间模型聊天。** 私聊和群聊共用同一条加密路径。每群最多 2,000 个账号，每条纯文本最多 1 MiB，以 UTF-8 字节数计。
-- **更换设备。** 由旧设备批准新设备、撤销丢失的设备，或通过密码恢复账号。服务端保留端到端加密的历史，包括离线期间发给你的消息。
+- **打开终端即可开始。** 运行 `chat` 注册、登录或选择账号。界面跟随终端语言环境，支持英文和简体中文。
+- **在房间里聊天。** 查看私聊内容前可选择接受或屏蔽。群组最多容纳 2,000 个账号，含群主。每条消息都显示本地时间。
+- **分享文件和图片。** 拖入文件，检查目标房间并确认。附件按 2 MiB 分块加密上传，默认上限 1 GiB。客户端自动检测 Kitty、iTerm2 和 Sixel，支持内嵌图片预览。
+- **多账号、多设备。** 不同账号可以同时在线。新设备用区分大小写的用户名和密码登录即可恢复加密历史，其他设备无需在线。
+- **用脚本操作。** 同一个二进制提供收发消息、保存附件、管理设备和核验指纹的 CLI 命令。
 
 ## 本地体验
 
-准备 Linux、带新版 Compose 的 Docker Engine 25+、OpenSSL、当前稳定版 Rust 和 C 编译工具链。在仓库根目录执行以下命令。这个示例在本地构建服务端，所有服务都只监听回环地址。
+在私有 Linux 开发机上准备 Docker Engine 25+、新版 Compose、OpenSSL、Python 3、Rust 和 C 工具链。从新检出的仓库根目录开始。示例中的所有服务均监听回环地址，测试验证码只在本地显示，不会向互联网发送邮件。
+
+### 1. 启动服务端和测试收件箱
 
 ```sh
 sh deploy/init-env.sh
 export CHATD_IMAGE=chatd:local
+export CHAT_REGISTRATION=open
+export CHAT_SMTP_HOST=127.0.0.1 CHAT_SMTP_PORT=1025
+export CHAT_SMTP_SECURITY=plain CHAT_SMTP_FROM=chat@example.test
 docker build -t "$CHATD_IMAGE" .
 docker compose up -d --wait
 cargo build --locked -p chat
-export PATH="$PWD/target/debug:$PATH"
+python3 tests/smtp_fixture.py --demo 1025
 ```
 
-为两名用户预留账号。每条命令输出一个 24 小时内有效的一次性激活码，请通过私密渠道分别交给对应用户。
+保持收件箱运行，它只接受 `example.test` 域名下的测试地址。使用真实邮件服务时，参阅 [SMTP 和邀请码配置](docs/zh-CN/deploy.md#注册与邮件)。默认使用邀请制，只有管理员可以执行 `chatd invite`。
 
-```sh
-docker compose exec chatd chatd register maya
-docker compose exec chatd chatd register ren
-```
+### 2. 再打开两个终端
 
-本地演示时，请在仓库根目录打开两个终端。按提示输入新的账户密码和激活码。
+分别在同一仓库根目录运行 `./target/debug/chat`。在登录页选择**注册**或按 **F2**。填写不同的测试邮箱，邀请码留空。查看收件箱中的六位验证码，完成验证后再填写用户名、显示名称和密码。
 
 | 终端 A | 终端 B |
 | --- | --- |
-| `export CHAT_DIR="$HOME/.local/share/chat-maya"` | `export CHAT_DIR="$HOME/.local/share/chat-ren"` |
-| `./target/debug/chat activate maya --display-name Maya` | `./target/debug/chat activate ren --display-name Ren` |
-| `./target/debug/chat` | `./target/debug/chat` |
-| 输入 `/dm ren` 并回车，然后发出首条消息。 | 按 Tab 选中请求，输入 `/accept` 阅读消息，或输入 `/block` 屏蔽。 |
+| 用 `maya@example.test` 注册 `maya` | 用 `ren@example.test` 注册 `ren` |
+| 输入 `/dm ren`，发送一条消息 | 选中请求，点击 `/accept` |
+| 拖入图片并确认 | 点击消息，选择**另存为** |
 
-按 **F1** 查看命令，**PgUp** 翻阅历史，**Ctrl+C** 退出。`docker compose down` 会停止服务并保留数据库。请保管好 `.env` 和 PostgreSQL 数据卷。
+输入 `/` 查看命令，按 **Tab** 补全。按 **F1** 查看帮助，**F2** 锁定账号，**F3** 查看消息准确时间，**F4** 切换图片显示模式。可通过 `CHAT_LANG=zh-CN` 或 `CHAT_LANG=en` 覆盖终端语言。
+
+### 3. 停止示例
+
+在两个客户端和测试收件箱中按 **Ctrl+C**。运行 `docker compose down` 停止服务。若要保留账号，请保存 `.env` 和 PostgreSQL 数据卷。示例中导出的环境变量仅在当前 shell 生效。
 
 ## 消息如何传输
 
@@ -70,7 +76,7 @@ docker compose exec chatd chatd register ren
 | 传输 | 反向代理提供使用 X25519MLKEM768 的 TLS 1.3。仅回环网络可使用明文 HTTP 和 WS |
 | 服务端 | `chatd`、以 UUIDv7 作主键的 PostgreSQL 18+ 和保存临时状态的 Valkey 9 |
 
-服务端能看到成员关系、公开名称、路由信息、时间和密文长度。长期备份会削弱归档消息的前向保密性。试用恢复功能前，请阅读[威胁模型](docs/zh-CN/specs/protocol.md#威胁模型)。
+服务端能看到注册邮箱、成员关系、公开名称、路由信息、时间和密文长度，也知道消息是否带附件及其大小。文件名、预览及内容保持加密。长期备份会削弱归档消息的前向保密性。试用恢复功能前，请阅读[威胁模型](docs/zh-CN/specs/protocol.md#威胁模型)。
 
 ## 运行和参与开发
 

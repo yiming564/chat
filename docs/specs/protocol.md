@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/specs/protocol.md)
 
-This document describes the implemented wire behavior for the [first client and server](messaging.md). The [hybrid suite](../adrs/0003-hybrid-messaging.md) and [account trust model](../adrs/0002-device-trust.md) define the cryptographic boundaries. The composition is experimental and has not been independently audited.
+This document describes the implemented wire behavior for the [first client and server](messaging.md). The [hybrid suite](../adrs/0003-hybrid-messaging.md) and [account trust model](../adrs/0006-registration-and-login.md) define the cryptographic boundaries. The composition is experimental and has not been independently audited.
 
 ## Threat model
 
@@ -16,17 +16,17 @@ The request discriminants are defined in [api.rs](../../crates/protocol/src/api.
 
 Assign stable numeric positions in definite-length arrays and use byte strings for binary data. Require exact, bounded encodings, including UUIDv7 identifiers, and reject trailing bytes. The [CBOR deterministic encoding rules](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) guide signed and authenticated inputs. Include the protocol version and a separate purpose label for every signature, key derivation and authenticated-encryption context.
 
-1. Provision a username and issue a short-lived high-entropy single-use activation secret. Persist only its digest.
-2. The first device creates an account root, a recovery encryption key and independent device keys. It protects account secrets with a random master key and an Argon2id password slot. It derives separate local storage keys for each device from the same master. The client submits a signed initial device record and encrypted recovery data. Activation consumes the reservation atomically.
+1. Fetch registration policy. For an invitation-only service, verify a single-use ten-character invitation before sending mail. Send a six-digit SMTP code and return a 256-bit request token. Valkey stores the pending email address, optional invitation digest and a digest of the code bound to the request token. Expire after ten minutes or five incorrect codes. Atomically exchange a valid code for a 15-minute ticket bound to a new account ID, email and any invitation.
+2. The first device creates an account root, a recovery encryption key and independent device keys. It protects account secrets with a random master key and an Argon2id password slot. It derives separate local storage keys for each device from the same master. The client submits a signed initial device record and encrypted recovery data. Creating the unique username, retaining the verified email and consuming any invitation share a transaction. A rejected username leaves the registration ticket usable.
 3. To start a session, sign a server-issued one-time challenge together with the device and purpose. Consume the challenge in Valkey and recheck that the device is active. Issue a random 15-minute bearer token. Store only a token digest on the service and keep the token in client memory. Check device authorization on each operation. Refresh an expired session by signing a new challenge.
-4. A new device prepares its own keys and requests pairing. The existing device verifies a code bound to the new public keys out of band and signs the next device record. Each change commits to the preceding record. Revoke a device using another active device, or recover with the account root and reset the active set to one new device.
+4. To enroll another device, authenticate the username and password proof and decrypt the master key and root locally. Generate independent keys and sign the device addition with the account root. Each change commits to the preceding record. Earlier device-signed additions remain verifiable in old histories. Revoke a device using another active device, or explicitly reset the active set with a root-signed recovery.
 5. Each device change creates a fresh account archive encryption key. Seal its private material for every active device and for the recovery public key. Encrypt access to its predecessor with the new secret. A new device can traverse historical keys backward. Prior keys cannot derive future keys.
 
 ## Password envelope
 
 Use independent salts and nonces. The first unlock slot uses the memory-constrained [RFC 9106 Argon2id settings](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4) of 64 MiB, three passes and four lanes. Bind the slot version, KDF parameters, salt and account identity to the authenticated wrap. Check supported KDF parameters before allocating memory. A wrong password must fail authentication before any profile or recovery state is replaced.
 
-The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. To change the password, prove knowledge of the existing password and unwrap the master key, then sign a fresh slot around that same key. The service checks the prior vault revision and the account root signature. Pairing, device removal and profile updates do not replace the slot. The service cannot reset a forgotten password. Password proof keys and wraps can be checked offline by a holder of the complete vault. Choose a strong unique password. The device login challenge includes the current slot parameters so a stale profile asks its owner to reopen with the new password. Replacing the slot does not erase previously downloaded copies. Old snapshots of a slot can still unlock the same master with the old password.
+The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. To change the password, prove knowledge of the existing password and unwrap the master key, then sign a fresh slot around that same key. The service checks the prior vault revision and the account root signature. Device enrollment, device removal and profile updates do not replace the slot. The service cannot reset a forgotten password. Password proof keys and wraps can be checked offline by a holder of the complete vault. Choose a strong unique password. The device login challenge includes the current slot parameters so a stale profile asks its owner to reopen with the new password. Replacing the slot does not erase previously downloaded copies. Old snapshots of a slot can still unlock the same master with the old password.
 
 ## Distribution at scale
 
@@ -48,6 +48,12 @@ Group invitations do not confer membership. Validate the authorized actor of eac
 4. Derive a message key and advance the sender chain. Encrypt the typed content with its header as associated data. Wrap only this message key under the archive key. Sign the header, ciphertext and archive wrap using both sender signatures.
 5. Persist the outgoing envelope and tentative key updates locally. Atomically accept the entire first message and distribution on the server, checking the current authorized set, counters and stable message ID. For a lost response retry the identical envelope. A definitive stale-state rejection requires synchronization and a fresh period.
 
+## Files and images
+
+Content type `1` is UTF-8 text, `2` is a file and `3` is an image. The [attachment manifest](../../crates/protocol/src/attachment.rs) is part of the authenticated encrypted body. It carries a validated basename, a fresh 256-bit key, original byte length, ordered digest and optional RGBA thumbnail. Preview data is bounded to 320×192 pixels. The sender decodes the input by content. The receiver validates dimensions and byte count without decoding a remote file.
+
+Use one AES-256-GCM ciphertext per 2 MiB chunk. Bind the file coordinates and ordinal as associated data, including for the single empty chunk in an empty file. Compute SHA-512 over each encoded ciphertext, then hash the ordered list with the upload coordinates and the `attachment-digests` domain. The service stores the chunks and verifies the upload commitment when posting the message. The recipient checks the signature, manifest, each AEAD tag and the aggregate digest. Only then publish a new destination file. See [ADR-0007](../adrs/0007-encrypted-attachments.md) for retry and access rules.
+
 ## Receiving
 
 The TUI receives CBOR update hints over a WebSocket authenticated at upgrade. Keep tokens out of URLs. Close expired or revoked connections. Pull with HTTP after connection, reconnection and notifications. CLI commands only need HTTP. A missed hint must not lose a message or advance a cursor.
@@ -58,7 +64,7 @@ Read an ordered, paginated account delivery stream. Verify the corresponding his
 
 Verify all authenticated data before saving new message history, trust records, chain state and the cursor. A message with an unknown content type must never be interpreted as plain text. A duplicate delivery must not advance a chain twice. A revoked or removed device cannot authorize new sends.
 
-The local cache uses an exclusive writer lock. Its routing header contains the origin, username, device ID and password slot. An authenticated encrypted state file stores device secrets, ratchets, trust pins, a replay index, cursor and at most one pending envelope. History uses a separately authenticated file per delivery position. Temporary files are flushed and renamed before the directory is synchronized. If a write is interrupted, an unindexed history file can be rewritten on the next successful delivery. Losing this directory loses local verification badges. A new device must check contact fingerprints again.
+The local cache uses an exclusive writer lock per canonical origin and case-sensitive username. Its routing header contains the origin, username, device ID and password slot. An authenticated encrypted state file stores device secrets, ratchets, trust pins, a replay index, cursor and at most one pending envelope. History uses a separately authenticated file per delivery position. Temporary files are flushed and renamed before the directory is synchronized. If a write is interrupted, an unindexed history file can be rewritten on the next successful delivery. Losing this directory loses local verification badges. A new device must check contact fingerprints again.
 
 ## Verification goals
 

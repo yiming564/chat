@@ -23,41 +23,47 @@
 
 ## What you can do
 
-- **Stay in the terminal.** Open `chat` for the TUI or use the same binary from a script. A WebSocket signals updates. HTTP carries the CBOR messages.
-- **Choose who can reach you.** Find a case-sensitive `@username`, see the public display name and verify a fingerprint. Private requests hide the text until you accept.
-- **Talk in rooms.** Private conversations and groups share one encryption path. Groups hold up to 2,000 accounts. A text message can contain up to 1 MiB of UTF-8.
-- **Change devices.** Approve a new device from an existing one, revoke a lost one or recover with your password. Encrypted history remains on your server, including messages sent while you were offline.
+- **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available.
+- **Talk in rooms.** Accept or block private requests before reading them. Invite up to 2,000 accounts including the group owner. Every message shows its local time.
+- **Share files and pictures.** Drop a file, check the destination and confirm. Uploads use encrypted 2 MiB chunks. The default file limit is 1 GiB. The client detects Kitty, iTerm2 and Sixel for inline previews.
+- **Use multiple accounts and devices.** Open separate accounts in parallel. Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
+- **Work from scripts.** The same binary provides CLI commands for sending, saving files, managing devices and verifying fingerprints.
 
 ## Try it locally
 
-Use Linux, Docker Engine 25+ with current Compose, OpenSSL, a current stable Rust toolchain and a C build toolchain. Run from the repository root. This example builds the relay locally and binds all services to loopback.
+Use a private Linux development machine with Docker Engine 25+, current Compose, OpenSSL, Python 3, Rust and a C toolchain. Start from a fresh checkout. This demo keeps all services on loopback and displays test verification codes locally. It never sends mail to the internet.
+
+### 1. Start the relay and test inbox
 
 ```sh
 sh deploy/init-env.sh
 export CHATD_IMAGE=chatd:local
+export CHAT_REGISTRATION=open
+export CHAT_SMTP_HOST=127.0.0.1 CHAT_SMTP_PORT=1025
+export CHAT_SMTP_SECURITY=plain CHAT_SMTP_FROM=chat@example.test
 docker build -t "$CHATD_IMAGE" .
 docker compose up -d --wait
 cargo build --locked -p chat
-export PATH="$PWD/target/debug:$PATH"
+python3 tests/smtp_fixture.py --demo 1025
 ```
 
-Reserve two names. Each command prints a single-use code that expires in 24 hours. Hand each code to its intended user privately.
+Leave the inbox running. It accepts only test addresses at `example.test`. For a real mail relay, configure [SMTP and invitations](docs/deploy.md#registration-and-email) instead. Registration defaults to invite-only. Only the administrator runs `chatd invite`.
 
-```sh
-docker compose exec chatd chatd register maya
-docker compose exec chatd chatd register ren
-```
+### 2. Open two more terminals
 
-For a local demo, run the following in two terminals at the repository root. Enter the new account password and activation code at the prompts.
+Run `./target/debug/chat` from the same checkout in each terminal. Choose **Register** or press **F2** on the sign-in screen. Use different test addresses. Leave the invitation field empty. Read each six-digit code from the inbox before choosing a username, display name and password.
 
 | Terminal A | Terminal B |
 | --- | --- |
-| `export CHAT_DIR="$HOME/.local/share/chat-maya"` | `export CHAT_DIR="$HOME/.local/share/chat-ren"` |
-| `./target/debug/chat activate maya --display-name Maya` | `./target/debug/chat activate ren --display-name Ren` |
-| `./target/debug/chat` | `./target/debug/chat` |
-| Type `/dm ren` and press Enter. Send a first message. | Select the request with Tab. Type `/accept` to read it or `/block` to close it. |
+| Register `maya@example.test` as `maya` | Register `ren@example.test` as `ren` |
+| Type `/dm ren` and send a message | Select the request and click `/accept` |
+| Drop a picture and confirm | Click the message and choose **Save as** |
 
-Press **F1** for commands, **PgUp** for history and **Ctrl+C** to exit. Use `docker compose down` to stop the stack while keeping the database. Preserve `.env` and the PostgreSQL volume.
+Type `/` to see commands and **Tab** to complete one. Press **F1** for help, **F2** to lock, **F3** for the exact message time or **F4** to switch graphics modes. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
+
+### 3. Stop the demo
+
+Press **Ctrl+C** in both clients and the test inbox. Run `docker compose down` to stop the services. Keep `.env` and the PostgreSQL volume if you want to keep the accounts. The exported demo settings apply to the current shell only.
 
 ## How messages travel
 
@@ -70,7 +76,7 @@ Press **F1** for commands, **PgUp** for history and **Ctrl+C** to exit. Use `doc
 | Transport | TLS 1.3 with X25519MLKEM768 through a reverse proxy. Cleartext HTTP and WS only on loopback |
 | Relay | `chatd`, PostgreSQL 18+ with UUIDv7 primary keys, Valkey 9 for temporary state |
 
-The server can see membership, public names, routing information, timing and ciphertext sizes. Long-lived backups trade away forward secrecy for archived messages. Read the [threat model](docs/specs/protocol.md#threat-model) before trying recovery.
+The server sees registration addresses, membership, public names, routing information, timing and ciphertext sizes. It knows when a file is attached and its size. File names, previews and contents stay encrypted. Long-lived backups trade away forward secrecy for archived messages. Read the [threat model](docs/specs/protocol.md#threat-model) before trying recovery.
 
 ## Run or contribute
 

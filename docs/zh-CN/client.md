@@ -2,23 +2,37 @@
 
 [文档地图](README.md) · [English](../client.md)
 
-`chat` 是一个 Linux 可执行程序。可以交互式收发消息和管理联系人，也可以调用子命令进行设置、设备管理和脚本操作。程序界面使用英文。当前仍是实验版，请用非敏感数据测试。
+`chat` 是单一的 Linux 可执行程序。TUI 和 CLI 使用同一份加密状态。当前协议仍是实验版本，请用非敏感数据测试。
 
-## 设置首台设备
-
-向管理员索取预留的用户名和激活码。未使用的激活码在 24 小时后过期，激活前可申请补发。激活码不能重置现有身份。
+## 注册与登录
 
 ```sh
 export CHAT_SERVER=https://chat.example.org
-export CHAT_DIR="$HOME/.local/share/chat-maya"
-chat activate maya --display-name Maya --device-name Laptop
-chat whoami
 chat
 ```
 
-按提示输入两次强度足够且独立使用的账户密码，再输入激活码。密码不会发送给服务端。客户端在加密配置的公开头部保存服务地址。若使用私有 CA，每次运行时通过 `--ca PATH` 或 `CHAT_CA` 指定证书文件。提供的 CA 将取代 HTTPS 和 WSS 默认使用的系统信任根。
+1. 首次运行时，选择**注册**或按 **F2**。检查服务器地址。输入邮箱。若服务采用邀请制，还需输入管理员提供的短邀请码。开放注册时可留空。
+2. 在十分钟内输入邮件中的六位验证码。输错五次后验证码失效。选择**重新开始**可重新获取。
+3. 填写用户名、公开显示名称和可选的设备名称，输入并确认强度足够且独立使用的密码。邮箱验证凭据有效期为 15 分钟。用户名被占用时可在同一页面重试。
+4. 下次使用时，选择账号并输入密码。在其他机器上选择**登录**，填写原服务器和准确的用户名。登录将添加新设备并恢复加密历史，原设备保持登录。
 
-每台设备使用独立目录，默认为 `$XDG_DATA_HOME/chat` 或 `$HOME/.local/share/chat`。一个目录同一时间只能由一个进程打开。对同一份配置使用 CLI 前，请先退出 TUI。**切勿直接复制使用中的设备目录来添加新设备。** 副本可能重复使用发送链。请用 `link` 或 `recover`。
+使用 **Tab**、**Shift+Tab**、**↑**、**↓** 或鼠标切换输入框。**Enter** 移至下一项，在最后一项时提交。**Esc** 返回。已有账号时，按 **F3** 可打开本地账号列表。服务端保留注册邮箱，登录只使用用户名。邮箱和管理员都无法重置密码或解锁主密钥。
+
+命令行可用 `chat register` 或 `chat login maya --device-name Laptop`。如果使用私有 CA，每次运行时通过 `--ca PATH` 或 `CHAT_CA` 指定证书文件。PEM 文件将替换 HTTPS 和 WSS 默认使用的系统信任根。本地测试默认地址为 `http://127.0.0.1:7878`。
+
+## 账号与语言
+
+每个本机用户可以使用同一存储根目录。默认为 `$XDG_DATA_HOME/chat` 或 `$HOME/.local/share/chat`，可通过 `--dir` 或 `CHAT_DIR` 指定。每组服务地址和准确用户名在 `accounts/` 下有独立的目录和写入锁。不同账号可以在多个终端同时在线。要对同一账号使用 CLI，请先退出或锁定该账号的 TUI。**切勿复制正在使用的设备目录来添加设备。** 通过登录生成新的设备密钥。
+
+```sh
+chat accounts
+chat --account maya whoami
+chat --account ren rooms
+```
+
+匹配到多个账号时使用 `--account USER` 或 `CHAT_ACCOUNT` 选择，必要时添加 `--server ORIGIN`。旧版单账号目录会原样保留。从 0.1.0 升级后请重新登录、核验指纹并检查活跃设备列表。
+
+客户端依次读取 `CHAT_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个非空值。`zh_CN.UTF-8` 等中文环境显示简体中文，其他语言回退到英文。使用 `CHAT_LANG=en chat` 或 `CHAT_LANG=zh-CN chat` 可临时覆盖。命令名、选项、制表符分隔的记录和用户消息保持不变。
 
 用户名不可更改，区分大小写，长度为 1 至 64 个 ASCII 字符。首字符须为字母或数字，其余位置只允许字母、数字、`.`、`_` 和 `-`。CLI 中输入用户名时省略 `@`。公开昵称允许重复，支持 Unicode，最多 256 个 UTF-8 字节，不允许控制字符。
 
@@ -26,17 +40,24 @@ chat
 
 运行 `chat` 或 `chat tui`。WebSocket 长连接只传输更新通知。连接建立或收到通知后，客户端通过 HTTP 拉取消息。重连期间还会定期检查更新。
 
-| 按键 | 操作 |
+| 控件 | 操作 |
 | --- | --- |
-| Enter | 发送草稿或执行命令 |
-| Alt+Enter | 插入换行，需要终端支持 |
-| Tab / Shift+Tab 或 ↓ / ↑ | 切换房间，每个房间的草稿独立保留在内存中 |
-| PgUp / PgDn | 翻阅消息或面板 |
-| 左右方向键、Home / End | 在草稿中移动光标 |
+| Enter 或**发送** | 发送草稿或执行命令 |
+| Alt+Enter | 终端支持时插入换行 |
+| `/` 后按 ↑ / ↓ 和 Tab | 过滤、选择和补全命令。也可点击候选项补全。 |
+| Tab / Shift+Tab 或 ↓ / ↑ | 补全菜单关闭时切换房间，草稿分别保留 |
+| 侧栏或鼠标滚轮 | 点击打开房间。在侧栏滚动切换房间，在其他位置滚动查看历史或面板。 |
+| PgUp / PgDn | 翻阅历史或面板 |
+| 方向键左右、Home / End 或点击 | 在草稿中定位光标 |
 | Ctrl+U | 清空草稿 |
 | F1 或 `/help` | 查看命令 |
-| Esc | 关闭面板或清空草稿 |
-| Ctrl+C 或 `/quit` | 退出，未发送的草稿会丢弃 |
+| F2、`/accounts` 或点击账号名 | 锁定本账号、丢弃未发送的草稿并返回账号选择器 |
+| F3、`/info [N]` 或点击消息 | 显示日期、秒、UTC 偏移及投递序号。按 ← / → 浏览本页相邻消息。 |
+| F4 或 `/images` | 切换到下一种可用的图片显示模式 |
+| Esc | 收起补全或关闭面板，再按清空草稿 |
+| Ctrl+C 或 `/quit` | 退出并丢弃未发送的草稿 |
+
+同一账号连续发送的多条消息共享一个标题，不同发送者之间空一行。每条消息首行右侧以较淡的颜色显示 24 小时制时间。本地午夜后会显示新的日期分隔线。无法确定本地时区偏移时使用 UTC。
 
 输入 `/dm ren` 打开私聊，随后即可发送首条消息。对方用 `/accept` 接受请求并接收积压的消息，或用 `/block` 永久关闭私聊。被屏蔽的双方不能再创建第二个私聊房间。发送以斜杠开头的文字时，请用 `//` 开头。
 
@@ -54,6 +75,34 @@ chat
 
 仅群主可邀请、移除、重命名、转让或解散群聊。群主退群前须先转让。群容量为 2,000 个账号，含群主，未处理的邀请也占用名额。新成员不能读取入群前的消息。退群后再加入，原有历史保留，离群期间的消息不可见。
 
+## 文件与图片
+
+把本地文件拖进终端。核对房间和文件名后，点击**确认**或按 **Y** 发送。按 **Esc** 取消。终端通常会粘贴路径或 `file://` URI。若终端按普通键入方式输入路径，请按 **Enter** 打开确认窗口。路径必须存在于运行 `chat` 的机器上，包括通过 SSH 连接时。也可使用 **+ 文件**、`/file PATH`、`/image PATH` 或 `/binary PATH`。带空格的路径可用引号包裹。
+
+单个文件默认上限为 1 GiB。客户端先生成本地加密临时副本，再按 2 MiB 分块上传。请预留相应磁盘空间。断线后可用 `/sync` 从已确认的分块继续上传。原件按需下载。单击附件选择**另存为**，或运行 `/save N PATH`。已有文件不会被覆盖。投递序号显示在 `#` 后，也可查看 `chat history` 的第一列。
+
+下面的命令中，`$room` 为房间 UUID，`$position` 为所选消息的投递序号。
+
+```sh
+chat send-file "$room" ./notes.pdf
+chat send-file "$room" ./picture --as-file
+chat send-image "$room" ./picture
+chat history "$room" --limit 3
+chat download "$room" "$position" ./saved-picture
+```
+
+`/file` 检查文件内容并尝试解码 PNG、JPEG、GIF、WebP 和 BMP。预览要求输入文件不超过 64 MiB、总像素不超过 3,200 万、任一边不超过 16,384 像素，且解码内存受限。超限或无法识别的图片按普通文件处理。`/image` 会拒绝此类文件。`/binary` 和 `send-file --as-file` 跳过预览生成。加密缩略图最多 320×192 像素。预览不能证明原件安全，请谨慎打开。
+
+使用默认的 `CHAT_IMAGES=auto` 时，TUI 按以下顺序协商图片显示能力。
+
+1. [Kitty 图形协议及 Unicode 占位符](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders)（Kitty 0.28 起）
+2. [iTerm2 内嵌 PNG](https://iterm2.com/documentation-images.html)
+3. Sixel
+4. Unicode 半块
+5. 文字信息，包含文件名、大小和保存操作
+
+编码器不可用时自动降级。部分终端会静默忽略图像，在 SSH 或 tmux 中尤其常见。按 **F4** 在已检测到的协议和纯文字之间轮换，最后回到首选项。启动时可将 `CHAT_IMAGES` 设为 `kitty`、`iterm2`、`sixel` 或 `blocks` 指定渲染器，也可设为 `off` 关闭探测和预览。客户端不会修改 tmux 的透传设置。
+
 ## 核验联系人
 
 设备首次收到目录响应时固定账号身份。请同时确认精确用户名和公开昵称，再通过独立可信的渠道比对完整指纹。对方可用 `chat whoami` 或 `/me` 查看自己的指纹。
@@ -67,12 +116,9 @@ chat verify ren FINGERPRINT
 
 ## 添加、撤销和恢复设备
 
-以下操作使用同一个账户密码。创建另一份配置时，`CHAT_SERVER` 须指向原服务。
+在新设备上运行 `chat login maya --device-name Phone` 或使用 TUI 登录。将 `CHAT_SERVER` 设为原服务地址。如果本地已有该账号，则直接打开。首次登录会创建新设备密钥，并在本地用账号密码解锁根密钥，授权添加设备，无需配对。
 
-1. 在新设备选择未使用过的 `CHAT_DIR`，运行 `chat link maya --device-name Phone`，取得绑定新设备公钥的配对码。
-2. 在已登录设备上直接对照新设备的配对码，运行 `chat approve CODE`。只批准自己发起的请求。配对码有效期为十分钟。在等待批准的设备上使用 `chat pair-code` 查看，或用 `chat pair-code --renew` 更新。
-3. 新设备运行 `chat sync`，下载加密历史并建立新的本地状态。使用 `chat devices` 查看活跃设备的 ID 和名称。
-4. 在保留的设备上运行 `chat revoke DEVICE_ID`。后续消息将换用新密钥。已撤销设备仍可能保有过去的数据。
+用 `chat devices` 查看活跃设备的 ID 和名称。在保留的设备上运行 `chat revoke DEVICE_ID` 撤销其他设备。后续消息使用新密钥，已撤销设备仍可能保留过去的数据。
 
 **所有设备都丢了？** 在全新目录中运行 `chat recover maya --device-name Replacement`。这会用新设备替换现有全部活跃设备，并恢复服务端可用的历史。操作需要当前账户密码和服务端的加密保险库。即使原设备从未下载过那些消息，也可以恢复。
 
@@ -82,7 +128,9 @@ chat verify ren FINGERPRINT
 
 ## 编写 CLI 脚本
 
-用 `chat --help` 查看命令，`chat COMMAND --help` 查看具体参数。CLI 仅使用 HTTP。所有命令均接受 `--dir` 和 `--password-file`。请保护密码文件和激活码文件，例如将权限设为 `0600`。也可用 `CHAT_PASSWORD_FILE` 指定密码文件路径。自动化场景可使用 `activate USER --code-file PATH` 和 `password --new-password-file PATH`。请勿直接把密码写进命令行参数。
+用 `chat --help` 查看命令，`chat COMMAND --help` 查看具体参数。CLI 仅使用 HTTP。请保护密码文件和邀请码文件，例如将权限设为 `0600`。使用 `--password-file PATH` 或 `CHAT_PASSWORD_FILE` 可跳过交互输入。请勿直接把密码写进命令行参数。改密时先提供旧密码，再通过 `password --new-password-file PATH` 提供新密码。
+
+脚本可调用 `chat register --email ADDRESS --username USER --otp-stdin`，邀请制注册时加 `--invite-file PATH`。收到邮件后向标准输入写入一行六位验证码。默认使用用户名作为显示名称，可用 `--display-name` 覆盖。
 
 ```sh
 room=$(chat dm ren)
@@ -100,6 +148,6 @@ chat history "$room" --offline --offset 20 --limit 20
 
 - **消息待发送** — 再次发送前先运行 `chat sync`。客户端会用已保存的消息 ID 重试同一份密文。若明确因成员列表已过期而被拒绝，请同步后重新发送。
 - **密码槽已更新** — 用当前账户密码联网打开配置。离线缓存可能仍保留旧密码槽。
-- **未获授权** — 检查设备目录、批准状态和系统时间。已撤销的设备无法登录。
+- **未获授权** — 检查账号选择、设备状态和系统时间。已撤销的设备无法登录。
 - **无法连接** — 检查域名、CA、时间和代理的[混合 TLS 配置](deploy.md#反向代理)。仅数字回环地址和 `http://localhost` 可使用明文。
 - **签名无效、历史冲突或缺少密钥** — 暂停操作并比对指纹，保留设备目录以便排查。在线消息认证失败时，客户端不会自动降级到归档解密。

@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/README.md)
 
-- [Client guide](client.md) for activation, messaging, identity checks and recovery.
+- [Client guide](client.md) for registration, accounts, attachments, verification and recovery.
 - [Deployment guide](deploy.md) for Docker Compose, systemd, NGINX and backups.
 - [Development guide](development.md) for builds, verification and GitHub Actions.
 
@@ -20,8 +20,7 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 
 - [First client and server](specs/messaging.md) covers user-visible behavior and acceptance criteria.
 - [Messaging protocol design](specs/protocol.md) describes trust boundaries, key distribution and history recovery.
-- [Implementation plan](plans/messaging.md) records decisions in progress, checkpoints and verification.
-
+- [First release plan](plans/messaging.md) records the original checkpoints and verification.
 - [Terminal onboarding and attachments](plans/terminal.md) tracks registration, file sharing, interaction and the terminal screenshot.
 
 ## Working on a change

@@ -31,11 +31,26 @@ python3 tests/integration.py --image chatd:local --deployment
 
 Use `--native` to run PostgreSQL and Valkey from existing local installations. Use `--tls` for a local NGINX with hybrid TLS support. The deployment test expects the PostgreSQL 18 Alpine and Valkey 9 Alpine images in the local image store. The preceding integration run downloads them if needed. `--bin-dir target/release` selects an optimized client and server after `cargo build --workspace --release --locked`.
 
-The [protocol capacity test](../crates/protocol/tests/capacity.rs) builds a distribution at the membership limit and checks decryption by every recipient. For the full service test, run `python3 tests/integration.py --capacity`. It provisions 2,001 independent accounts at the normal activation rate, joins 2,000 to a signed room and checks that an extra member is refused. Two real messages must share one period and generate 4,000 ordered deliveries. A reader that deferred synchronization verifies the entire history. This test takes about ten minutes and runs separately from CI. It measures sequential enrollment and fan-out. Concurrent logins are outside that measurement. The [integration suite](../tests/integration.py) exercises real clients, the database, outage recovery and a pseudo-terminal. Read the [verification record](plans/messaging.md#verification) for results and limits.
+Use `--onboarding`, `--terminal-only`, `--server-only` or `--files` to narrow the [integration suite](../tests/integration.py). Terminal tests use real binaries and pseudo-terminals. They negotiate graphics, check Kitty pixel data and positions, inspect iTerm2 and Sixel sequences and verify Unicode fallback. SMTP delivers to a disposable loopback inbox. Check the [verification record](plans/terminal.md#verification) for results and limitations.
+
+Three larger checks run separately from CI. Run the upgrade check only if you have both original binaries in a separate directory. It starts a disposable 0.1.0 database, sends messages, migrates and checks identity continuity without reading the old client vault into the new client.
+
+```sh
+cargo build --workspace --release --locked
+python3 tests/integration.py --bin-dir target/release --capacity
+python3 tests/integration.py --bin-dir target/release --large
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
+```
+
+The [protocol capacity test](../crates/protocol/tests/capacity.rs) in the regular suite checks decryption by every recipient. The full `--capacity` test registers 2,001 accounts through email verification, joins 2,000 to one room and checks that an extra member is refused. Two real messages share one period and generate 4,000 ordered deliveries. A reader that deferred synchronization verifies the entire history. This takes about ten minutes and measures sequential registration and fan-out. Concurrent logins are outside that measurement.
+
+The `--large` case needs Python 3.11+ and several GiB of free disk and memory for the encrypted upload, download and temporary PostgreSQL storage. It rejects one byte above the default limit, transfers 1 GiB in 512 chunks, measures the largest request and compares the original and downloaded SHA-256 digests.
 
 ## Update the interface
 
-The [terminal preview](assets/terminal.svg) is a deterministic rendering with fictional data. After an intentional UI change, regenerate the SVG and inspect the diff.
+Keep UI text in English and Simplified Chinese. Use the [locale helpers](../crates/chat/src/i18n.rs) in the CLI and TUI. Keep command tokens and scriptable output stable.
+
+The [terminal preview](assets/terminal.svg) comes from a [Ratatui test frame](../crates/chat/src/tui/preview.rs) with fictional data. The renderer places DejaVu Sans Mono outlines at fixed cell positions and embeds the [font license](assets/DejaVu-LICENSE.txt). Keep the scale uniform. After an intentional UI change, regenerate the SVG and inspect the diff.
 
 ```sh
 UPDATE_TERMINAL_PREVIEW=1 cargo test --locked -p chat terminal_preview

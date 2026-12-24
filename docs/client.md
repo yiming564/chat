@@ -2,23 +2,37 @@
 
 [Documentation](README.md) · [简体中文](zh-CN/client.md)
 
-`chat` is one Linux executable. Use it interactively for messages and contacts or choose a subcommand for setup, administration and scripts. The interface is in English. The service is experimental. Use non-sensitive test data.
+`chat` is a single Linux executable. The TUI and CLI share the same encrypted state. Use non-sensitive test data with this experimental protocol.
 
-## Set up the first device
-
-Ask the service administrator for a reserved username and activation code. An unused code expires after 24 hours. You can request a replacement before activation. No code can reset an existing identity.
+## Register and sign in
 
 ```sh
 export CHAT_SERVER=https://chat.example.org
-export CHAT_DIR="$HOME/.local/share/chat-maya"
-chat activate maya --display-name Maya --device-name Laptop
-chat whoami
 chat
 ```
 
-Enter a strong, unique account password twice, then the activation code. The password never goes to the server. The client stores the service origin in the encrypted profile's public header. Supply the optional private CA file with `--ca PATH` or `CHAT_CA` on every invocation. Supplying a CA file replaces system trust anchors for both HTTPS and WSS.
+1. On first launch, select **Register** or press **F2**. Check the server address. Enter an email and, on invite-only services, the short invitation supplied by the administrator. Open services accept an empty invitation.
+2. Enter the six-digit email code within ten minutes. It expires after five wrong attempts. Start over to request a new code.
+3. Choose a username and public display name, optionally label the device and confirm a strong, unique password. A verified email ticket lasts 15 minutes. If the name is taken, try another in the same form.
+4. On subsequent visits, choose the account and enter the password. On another machine, choose **Sign in** with the original server and exact username. This adds a fresh device and restores encrypted history. The original devices stay signed in.
 
-Use one directory per device. The default is `$XDG_DATA_HOME/chat` or `$HOME/.local/share/chat`. Each directory may be opened by only one process at a time. Exit the TUI before using CLI commands against that profile. **Never copy a live profile to enroll another device.** Copies could reuse a sending chain. Use `link` or `recover`.
+Use **Tab**, **Shift+Tab**, **↑**, **↓** or the mouse to move between fields. **Enter** advances or submits the last field. **Esc** goes back. **F3** opens the saved account list when available. The service retains your email for registration. Only the username works for login. No email or administrator reset can unlock the master key.
+
+The CLI equivalent is `chat register` or `chat login maya --device-name Laptop`. If you use a private CA, pass `--ca PATH` or `CHAT_CA` on every invocation. The PEM file replaces system trust anchors for HTTPS and WSS. The default server is `http://127.0.0.1:7878` for local testing.
+
+## Accounts and language
+
+Use one storage root per local user. The default is `$XDG_DATA_HOME/chat` or `$HOME/.local/share/chat`, configurable with `--dir` or `CHAT_DIR`. Each service origin and exact username has a separate directory under `accounts/` with its own lock. Open different accounts in parallel in separate terminals. Exit or lock the TUI before running a CLI command against that same profile. **Never copy an active profile to add a device.** Use login to create fresh device keys.
+
+```sh
+chat accounts
+chat --account maya whoami
+chat --account ren rooms
+```
+
+Use `--account USER` or `CHAT_ACCOUNT` when multiple accounts match. Include `--server ORIGIN` if necessary. Old single-profile directories remain untouched. Sign in again after upgrading from 0.1.0, recheck fingerprints and review the active device list.
+
+The client takes the first non-empty value from `CHAT_LANG`, `LC_ALL`, `LC_MESSAGES` and `LANG`. Chinese locales such as `zh_CN.UTF-8` use Simplified Chinese. Other locales fall back to English. Override with `CHAT_LANG=en chat` or `CHAT_LANG=zh-CN chat`. Command names, switches, tab-separated records and user messages do not change.
 
 Usernames are permanent, case-sensitive and 1–64 ASCII characters long. Start with a letter or digit and use only letters, digits, `.`, `_` and `-`. CLI usernames omit the `@` prefix. Public display names may repeat. They can contain Unicode and must fit in 256 UTF-8 bytes without control characters.
 
@@ -26,17 +40,24 @@ Usernames are permanent, case-sensitive and 1–64 ASCII characters long. Start 
 
 Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The client fetches messages over HTTP after connecting and on notifications. While reconnecting it also checks for updates periodically.
 
-| Key | Action |
+| Control | Action |
 | --- | --- |
-| Enter | Send the draft or run the typed command |
+| Enter or **Send** | Send the draft or run a command |
 | Alt+Enter | Insert a line break when supported by the terminal |
-| Tab / Shift+Tab or ↓ / ↑ | Cycle rooms and keep separate drafts in memory |
-| PgUp / PgDn | Scroll history or the open panel |
-| Left / Right, Home / End | Move within the draft |
+| `/` followed by ↑ / ↓ and Tab | Filter, choose and complete commands. Clicking a suggestion completes it too. |
+| Tab / Shift+Tab or ↓ / ↑ | Change rooms and preserve drafts while the suggestion menu is closed |
+| Sidebar or mouse wheel | Click to open a room. Scroll over the sidebar to switch rooms. Scroll elsewhere to read history or a panel. |
+| PgUp / PgDn | Page through history or a panel |
+| Left / Right, Home / End or click | Position the cursor in the draft |
 | Ctrl+U | Clear the draft |
 | F1 or `/help` | Show commands |
-| Esc | Close a panel or clear the draft |
+| F2, `/accounts` or the account name | Lock this account, discard unsent drafts and return to the selector |
+| F3, `/info [N]` or click a message | Show the date, seconds, UTC offset and delivery position. Use ← / → for adjacent messages on the page. |
+| F4 or `/images` | Switch to the next available image mode |
+| Esc | Dismiss suggestions or a panel, then clear a draft |
 | Ctrl+C or `/quit` | Quit and discard unsent drafts |
+
+Consecutive messages from the same account share one heading. A blank row separates senders. Each message has a muted 24-hour time on its first line. Local midnight starts a new date section. If the local offset cannot be determined, the client uses UTC.
 
 Type `/dm ren` to open a private room. Send a first message immediately. The recipient can use `/accept` to receive the waiting messages or `/block` to close the room permanently. A blocked pair cannot open a second private room. In any room start with `//` to send a literal leading slash.
 
@@ -54,6 +75,34 @@ Type `/dm ren` to open a private room. Send a first message immediately. The rec
 
 Only the owner can invite, remove, rename, transfer or dissolve. The owner must transfer ownership before leaving. A group can have up to 2,000 accounts, including its owner. An outstanding invitation reserves a place. A new member cannot read earlier messages. A returning member keeps their old history and misses the time away.
 
+## Files and pictures
+
+Drag a local file into the terminal. Check the room and file names, then click **Confirm** or press **Y**. Press **Esc** to cancel. Terminals typically paste a path or `file://` URI. If the terminal pastes ordinary keystrokes, press **Enter** to open confirmation. The path must exist on the machine running `chat`, including over SSH. You can also use **+ File**, `/file PATH`, `/image PATH` or `/binary PATH`. Quote paths containing spaces.
+
+The default file limit is 1 GiB. The client encrypts the file to a local temporary copy and uploads 2 MiB chunks. Leave space for that copy. A failed connection can resume from the last acknowledged chunk with `/sync`. Originals are downloaded only on request. Click an attachment and choose **Save as**, or run `/save N PATH`. Existing files are never overwritten. Use the delivery position shown after `#` or in the first column of `chat history`.
+
+The CLI uses a room UUID in `$room` and the selected position in `$position`.
+
+```sh
+chat send-file "$room" ./notes.pdf
+chat send-file "$room" ./picture --as-file
+chat send-image "$room" ./picture
+chat history "$room" --limit 3
+chat download "$room" "$position" ./saved-picture
+```
+
+`/file` checks the bytes and decodes PNG, JPEG, GIF, WebP and BMP. Preview limits are 64 MiB of input, 32 million pixels, 16,384 pixels on either axis and a bounded decoder allocation. Unrecognized or oversized images become ordinary files. `/image` rejects them. `/binary` and `send-file --as-file` skip preview creation. The encrypted preview is at most 320×192 pixels. Opening an original is a separate trust decision.
+
+With `CHAT_IMAGES=auto` the TUI negotiates capabilities in this order.
+
+1. [Kitty graphics with Unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders) (Kitty 0.28 or later)
+2. [iTerm2 inline PNG](https://iterm2.com/documentation-images.html)
+3. Sixel
+4. Unicode half-blocks
+5. Text with the filename, size and save action
+
+An unavailable encoder falls through to the next choice. A terminal may silently discard graphics, particularly over SSH or tmux. Press **F4** to cycle detected modes, text only and back to the first choice. You can start with `CHAT_IMAGES=kitty`, `iterm2`, `sixel` or `blocks` to select a specific renderer, or `off` to skip probing and previews. The client leaves tmux passthrough settings unchanged.
+
 ## Verify a contact
 
 The first directory response pins an account identity on that device. Check the exact username as well as the display name. Compare the complete fingerprint through a separate trusted channel. The other person can find it with `chat whoami` or `/me`.
@@ -67,12 +116,9 @@ The contact is marked verified only after a match. A changed account root or con
 
 ## Add, revoke and recover devices
 
-Each command below prompts for the same account password. `CHAT_SERVER` must point to the original server when creating another profile.
+Sign in on the new device with `chat login maya --device-name Phone` or use the TUI. Set `CHAT_SERVER` to the original service. A login opens the existing local profile when one is present. An empty profile gets fresh device keys. The account password unlocks the root key locally to authorize the addition. No pairing step is required.
 
-1. On the new device, choose an unused `CHAT_DIR` and run `chat link maya --device-name Phone`. It prints a pairing code tied to the new keys.
-2. On an active device, compare the code directly with the new device and run `chat approve CODE`. Only approve codes you requested. A code lasts ten minutes. Use `chat pair-code` or `chat pair-code --renew` on the pending device if needed.
-3. On the new device run `chat sync`. It downloads the encrypted history and builds fresh local state. Use `chat devices` to inspect active device IDs and labels.
-4. From a device you keep, run `chat revoke DEVICE_ID`. Future messages use fresh keys. A revoked device can retain earlier data.
+Use `chat devices` to inspect active IDs and labels. From a device you keep, run `chat revoke DEVICE_ID`. Future messages use fresh keys. A revoked device can retain earlier data.
 
 **Lost every device?** In a new directory, run `chat recover maya --device-name Replacement`. This operation replaces every active device with the new one and restores the history available on the server. It requires the current account password and the server's encrypted vault. It also works if the original devices never downloaded the messages.
 
@@ -82,7 +128,9 @@ Each command below prompts for the same account password. `CHAT_SERVER` must poi
 
 ## Script the CLI
 
-`chat --help` lists the commands. `chat COMMAND --help` describes arguments. CLI commands use HTTP only. All commands accept `--dir` and `--password-file`. Keep password and activation files private, with permissions such as `0600`. You can also set `CHAT_PASSWORD_FILE` to the password file path. For automation use `activate USER --code-file PATH` and `password --new-password-file PATH`. Never pass the password as a command-line argument.
+`chat --help` lists the commands. `chat COMMAND --help` describes arguments. CLI commands use HTTP only. Protect password and invitation files with permissions such as `0600`. Use `--password-file PATH` or `CHAT_PASSWORD_FILE` to avoid interactive prompts. Never pass the password as a command-line argument. For a password change, supply the current password first and use `password --new-password-file PATH` for the new one.
+
+A script can call `chat register --email ADDRESS --username USER --otp-stdin` with `--invite-file PATH` if required. Write the six-digit verification code on one line of stdin once the email arrives. Set `--display-name` to override the default username.
 
 ```sh
 room=$(chat dm ren)
@@ -100,6 +148,6 @@ For group commands, supply the room UUID first, as in `chat invite ROOM_ID ren`,
 
 - **Pending message** — Run `chat sync` before sending again. The client resubmits identical ciphertext using the stored message ID. A confirmed stale membership rejection requires a fresh send.
 - **Password slot changed** — Reopen the profile online using the current account password. An offline cache may still have its previous slot.
-- **Unauthorized** — Check the selected directory, device approval and clock. A revoked device cannot log in.
+- **Unauthorized** — Check the selected account, device status and clock. A revoked device cannot log in.
 - **Connection failed** — Verify the origin, CA, time and the proxy's [hybrid TLS configuration](deploy.md#reverse-proxy). Only numeric loopback addresses and `http://localhost` are accepted for cleartext.
 - **Invalid signature, conflicting history or missing key** — Stop and compare fingerprints. Preserve the device directory for investigation. Failed live authentication never falls back to the archive.
