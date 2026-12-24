@@ -176,6 +176,10 @@ impl Client {
             "non-contiguous inbox"
         );
         let packet = delivery.packet;
+        ensure!(
+            !self.state.seen.contains(&packet.body.header.id),
+            "message already delivered"
+        );
         let period = packet.body.header.period;
         let mut staged = None;
         let mut receiver = if let Some(existing) = self.state.receivers.get(&period) {
@@ -188,6 +192,11 @@ impl Client {
                 self.refresh_rooms().await?;
             }
             let room = self.historical_room(b.room, b.room_head)?;
+            ensure!(
+                room.kind != RoomType::Direct
+                    || self.room(b.room)?.members.contains_key(&self.user()),
+                "private request has not been accepted"
+            );
             ensure!(
                 room.recipients().get(&self.user())
                     == Some(&hash("identity", &self.me()?.directory.identity)),
@@ -267,6 +276,7 @@ impl Client {
             .entry(line.room)
             .or_default()
             .push((line.position, line.user));
+        self.state.seen.insert(line.id);
         self.state.cursor = line.position;
         Ok(())
     }

@@ -31,7 +31,7 @@ impl Setup<'_> {
         };
         state.contacts.insert(header.slot.kdf.account, contact);
         let storage_key = local_key(&master, &header);
-        let api = Api::device(self.transport, &state.keys);
+        let api = Api::device(self.transport, &state.keys, &header.slot.kdf);
         let client = Client {
             api,
             store,
@@ -209,6 +209,11 @@ impl Client {
         api.submit(Call::Rewrap(vault.body.revision, Box::new(updated)))
             .await?;
         self.header.slot = slot;
+        self.api = Api::device(
+            self.api.transport.clone(),
+            &self.state.keys,
+            &self.header.slot.kdf,
+        );
         self.save()
     }
 
@@ -363,6 +368,9 @@ pub(crate) async fn refresh(
                 let pos = *pending.get(&id).context("unsolicited account")?;
                 let old = contacts.get(&id);
                 if let Some(old) = old {
+                    if page.total == old.directory.log.len() as u64 {
+                        ensure!(page.head == old.directory.head()?, "device directory fork");
+                    }
                     ensure!(
                         old.directory.identity == page.identity,
                         "pinned account identity changed"
@@ -407,6 +415,7 @@ pub(crate) async fn refresh(
                     pending.insert(id, next);
                 } else {
                     dir.verify()?;
+                    ensure!(page.head == dir.head()?, "device directory head mismatch");
                     page.profile.check(&dir)?;
                     let verified = old.is_some_and(|c| c.verified);
                     contacts.insert(

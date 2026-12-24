@@ -107,7 +107,9 @@ impl App {
                         .bind(id.uuid())
                         .fetch_optional(&self.db)
                         .await?;
-                (user.ok_or_else(unauthorized)?.try_into()?, None)
+                let user = user.ok_or_else(unauthorized)?.try_into()?;
+                let slot = self.vault(user).await?.body.slot.kdf;
+                (user, Some(slot))
             }
         };
         let challenge = Challenge {
@@ -139,6 +141,10 @@ impl App {
         );
         let (verifier, device, vault) = match body.login {
             Login::Device(id) => {
+                ensure!(
+                    body.slot.as_ref() == Some(&self.vault(body.account).await?.body.slot.kdf),
+                    unauthorized()
+                );
                 let bytes: Option<Vec<u8>> = sqlx::query_scalar(
                     "SELECT public FROM devices WHERE id=$1 AND active AND account=$2",
                 )

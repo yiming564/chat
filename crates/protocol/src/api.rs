@@ -109,6 +109,8 @@ pub struct DirectoryPage {
     pub total: u64,
     #[n(3)]
     pub profile: Signed<Profile>,
+    #[n(4)]
+    pub head: Hash,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -215,4 +217,6 @@ pub enum Call {
     Pull(#[n(0)] u64), // Vec<Delivery>
     #[n(22)]
     Materials(#[n(0)] Id), // Materials
+    #[n(23)]
+    Roster(#[n(0)] Id, #[n(1)] Hash), // BTreeMap<Id, Hash>, empty on a match
 }

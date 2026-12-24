@@ -313,12 +313,17 @@ impl App {
             .execute(&mut *tx)
             .await?;
         let mut pages = BTreeMap::new();
-        for row in sqlx::query("SELECT id,identity,revision,profile FROM accounts WHERE id=ANY($1) AND vault IS NOT NULL")
+        for row in sqlx::query("SELECT id,identity,revision,profile,head FROM accounts WHERE id=ANY($1) AND vault IS NOT NULL")
             .bind(&ids).fetch_all(&mut *tx).await?{
-            let id:Uuid=row.try_get("id")?;
-            pages.insert(id,DirectoryPage { identity:unpack(row.try_get("identity")?)?,
-                profile:unpack(row.try_get("profile")?)?,records:Vec::new(),
-                total:row.try_get::<i64,_>("revision")? as u64 });
+            let id: Uuid=row.try_get("id")?;
+            let head: [u8;64]=row.try_get::<&[u8],_>("head")?.try_into()?;
+            pages.insert(id,DirectoryPage {
+                identity:unpack(row.try_get("identity")?)?,
+                profile:unpack(row.try_get("profile")?)?,
+                records:Vec::new(),
+                total:row.try_get::<i64,_>("revision")? as u64,
+                head:head.into(),
+            });
         }
         ensure!(pages.len() == ids.len(), missing());
         let events: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(

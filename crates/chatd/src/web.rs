@@ -173,6 +173,7 @@ async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
         Call::Post(message, certificate) => unit(app.post(s, *message, certificate).await?),
         Call::Pull(after) => pack(app.pull(s, after).await?),
         Call::Materials(id) => pack(app.materials(s, id).await?),
+        Call::Roster(id, hash) => pack(app.roster(s, id, hash).await?),
         _ => return Err(unauthorized()),
     };
     Ok(value)

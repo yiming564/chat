@@ -39,7 +39,8 @@ pub fn unpack<T: for<'b> Decode<'b, ()> + Encode<()>>(bytes: &[u8]) -> Result<T>
     let mut decoder = Decoder::new(bytes);
     let value = decoder.decode::<T>()?;
     ensure!(
-        decoder.position() == bytes.len() && pack(&value) == bytes,
+        decoder.position() == bytes.len()
+            && zeroize::Zeroizing::new(pack(&value)).as_slice() == bytes,
         "non-canonical CBOR"
     );
     Ok(value)

@@ -49,7 +49,6 @@ impl Client {
         let storage_key = local_key(&master, &header);
         let state: State = storage_key.open(&tagged("local-state", &header), &sealed)?;
         ensure!(state.keys.id == header.device, "profile mismatch");
-        let api = Api::device(transport, &state.keys);
         if let Some(vault) = newer {
             ensure!(
                 state
@@ -61,6 +60,7 @@ impl Client {
             header.slot = vault.slot;
             store.save(&header, &storage_key, &state)?;
         }
+        let api = Api::device(transport, &state.keys, &header.slot.kdf);
         Ok(Self {
             api,
             store,

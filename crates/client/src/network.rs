@@ -214,7 +214,7 @@ impl Transport {
 #[derive(Clone)]
 pub struct Api {
     pub transport: Transport,
-    device: Option<(Id, SigningKey)>,
+    device: Option<(Id, SigningKey, Kdf)>,
     access: Arc<Mutex<Option<Access>>>,
 }
 
@@ -225,10 +225,10 @@ pub enum Notification {
 }
 
 impl Api {
-    pub fn device(transport: Transport, keys: &LocalKeys) -> Self {
+    pub fn device(transport: Transport, keys: &LocalKeys, slot: &Kdf) -> Self {
         Self {
             transport,
-            device: Some((keys.id, keys.key.clone())),
+            device: Some((keys.id, keys.key.clone(), slot.clone())),
             access: Arc::default(),
         }
     }
@@ -241,8 +241,12 @@ impl Api {
         {
             return Ok(access.token);
         }
-        let (device, key) = self.device.as_ref().context("password session expired")?;
+        let (device, key, slot) = self.device.as_ref().context("password session expired")?;
         let challenge = self.transport.challenge(Login::Device(*device)).await?;
+        ensure!(
+            challenge.account == slot.account && challenge.slot.as_ref() == Some(slot),
+            "password slot changed. Reopen this profile with the current account password"
+        );
         let access = self.transport.prove(challenge, key).await?;
         let token = access.token;
         *cache = Some(access);

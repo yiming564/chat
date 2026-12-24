@@ -61,7 +61,9 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Password policy clarification | Require the current password for an authenticated change. No alternate slot exists for a forgotten password. The protocol rewrap test passed against the new flow. |
 | `python3 tests/integration.py` | Passed with Docker-hosted PostgreSQL 18 and Valkey 9, a local relay and separate CLI processes. Tested private backlog release, group history boundaries, simultaneous sends, approval, revocation, password changes, recovery and exactly 1 MiB of UTF-8 text. |
 | Headless terminal verification | Passed in a Linux pseudo-terminal. Confirmed default TUI entry, real WebSocket updates, sending, modal navigation, device lock and terminal restoration. Ratatui rendering tests cover Unicode, narrow sizes, draft separation and history scrolling. |
+| `cargo test -p chat-protocol --test capacity -- --nocapture` | Passed with 2,000 account wraps and 1,999 live X-Wing controls across 32 requests. All recipients decrypted a common message. Initial staging used 10,683,098 CBOR bytes, the largest stage 342,102 bytes. A later 1 MiB text POST used 1,052,109 bytes. |
+| Workspace verification | Formatting, strict Clippy, locked build and 18 Rust tests passed. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next test retry paths, large distributions, network recovery and deployment. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next test retry paths, large distributions, network recovery and deployment. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. The user approved 0.1.0 for the first release after verification.

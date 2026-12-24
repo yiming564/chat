@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use chat_protocol::{crypto::*, identity::*, message::*, proof::Part, ratchet::*, room::*, *};
 use minicbor::{Decode, Encode};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -96,6 +96,8 @@ pub struct State {
     pub pending: Option<Outbox>,
     #[n(11)]
     pub pair: Option<Signed<chat_protocol::api::Pair>>,
+    #[n(12)]
+    pub seen: BTreeSet<Id>,
 }
 
 impl State {
@@ -113,6 +115,7 @@ impl State {
             index: BTreeMap::new(),
             pending: None,
             pair: None,
+            seen: BTreeSet::new(),
         }
     }
 }

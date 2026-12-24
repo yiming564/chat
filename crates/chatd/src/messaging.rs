@@ -9,7 +9,38 @@ use chat_protocol::{api::*, crypto::*, identity::*, message::*, room::Room, *};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+fn directory_heads(rows: Vec<(Uuid, Vec<u8>)>) -> Result<BTreeMap<Id, Hash>> {
+    let mut heads = BTreeMap::new();
+    for (id, bytes) in rows {
+        let digest: [u8; 64] = bytes.as_slice().try_into()?;
+        heads.insert(Id::try_from(id)?, Hash::from(digest));
+    }
+    Ok(heads)
+}
+
 impl App {
+    /// A cache hint only. Post still rechecks every head under the row locks.
+    pub async fn roster(&self, s: Session, room: Id, known: Hash) -> Result<BTreeMap<Id, Hash>> {
+        let state: Option<Vec<u8>> = sqlx::query_scalar("SELECT state FROM rooms WHERE id=$1")
+            .bind(room.uuid())
+            .fetch_optional(&self.db)
+            .await?;
+        let state: Room = unpack(&state.ok_or_else(missing)?)?;
+        ensure!(state.can_send(s.user), unauthorized());
+        let ids: Vec<_> = state.recipients().keys().map(|id| id.uuid()).collect();
+        let rows = sqlx::query_as("SELECT id,head FROM accounts WHERE id=ANY($1)")
+            .bind(&ids)
+            .fetch_all(&self.db)
+            .await?;
+        let heads = directory_heads(rows)?;
+        ensure!(heads.len() == ids.len(), missing());
+        Ok(if hash("roster", &heads) == known {
+            BTreeMap::new()
+        } else {
+            heads
+        })
+    }
+
     pub async fn claim(&self, s: Session, room: Id, ids: Vec<Id>) -> Result<Vec<Signed<Prekey>>> {
         ensure!(
             !ids.is_empty() && ids.len() <= MAX_PAGE,
@@ -99,11 +130,7 @@ impl App {
                 .bind(&recipients)
                 .fetch_all(&mut *tx)
                 .await?;
-        let mut heads = BTreeMap::new();
-        for (id, bytes) in rows {
-            let digest: [u8; 64] = bytes.as_slice().try_into()?;
-            heads.insert(Id::try_from(id)?, Hash::from(digest));
-        }
+        let heads = directory_heads(rows)?;
         ensure!(
             heads.get(&s.user) == Some(&b.actor.head)
                 && b.current(&room, hash("roster", &heads), now()),

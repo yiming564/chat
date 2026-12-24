@@ -65,13 +65,32 @@ impl Client {
             room.can_send(self.user()),
             "accept this invitation before sending, or choose an active room"
         );
-        let recipients: Vec<_> = room.recipients().into_keys().collect();
-        refresh(&self.api, &mut self.state.contacts, &recipients).await?;
         let mut heads = BTreeMap::new();
-        for user in recipients {
+        for user in room.recipients().into_keys() {
             heads.insert(user, self.contact(user)?.directory.head()?);
         }
-        let digest = hash("roster", &heads);
+        let mut digest = hash("roster", &heads);
+        // Do not download thousands of unchanged signed profiles per message.
+        // A changed roster must still extend each locally verified device log.
+        let roster: BTreeMap<Id, Hash> = self.api.call(Call::Roster(id, digest)).await?;
+        if !roster.is_empty() {
+            ensure!(
+                roster.keys().eq(heads.keys()),
+                "room recipients changed. Sync again"
+            );
+            let changed: Vec<_> = heads
+                .iter()
+                .filter_map(|(id, old)| (roster.get(id) != Some(old)).then_some(*id))
+                .collect();
+            refresh(&self.api, &mut self.state.contacts, &changed).await?;
+            for user in changed {
+                ensure!(
+                    self.contact(user)?.directory.head()? == roster[&user],
+                    "device list changed. Sync again"
+                );
+            }
+            digest = hash("roster", &roster);
+        }
         let (mut sender, sessions, parts) = match self.state.senders.get(&id) {
             Some(sender) if sender.current(&room, digest, now()) => {
                 (sender.clone(), None, Vec::new())
