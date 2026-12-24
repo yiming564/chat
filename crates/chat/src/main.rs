@@ -1,5 +1,7 @@
 //! One executable for interactive and scripted use.
 mod i18n;
+mod palette;
+use palette::default_dir;
 mod tui;
 
 use i18n::{tr, trf};
@@ -13,7 +15,7 @@ use chat_protocol::{
 };
 use clap::{Args, Parser, Subcommand};
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
@@ -185,25 +187,6 @@ enum Command {
     },
     #[command(about = tr("Launch the interactive client.", "打开交互式终端客户端。"))]
     Tui,
-}
-
-fn default_dir() -> Result<PathBuf> {
-    #[cfg(windows)]
-    if let Some(path) = env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(path).join("chat"));
-    }
-    if let Some(path) = env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(path).join("chat"));
-    }
-    let base = std::env::home_dir().context("set --dir for the device")?;
-    let subpath = if cfg!(target_os = "macos") {
-        "Library/Application Support/chat"
-    } else if cfg!(windows) {
-        "AppData/Local/chat"
-    } else {
-        ".local/share/chat"
-    };
-    Ok(base.join(subpath))
 }
 
 fn secret(path: Option<&Path>, prompt: &str, confirm: bool) -> Result<Zeroizing<String>> {

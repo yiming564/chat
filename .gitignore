@@ -1,4 +1,5 @@
 /target/
+/local/chat-theme/
 /.env
 /deploy/.env
 *.log

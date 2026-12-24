@@ -18,6 +18,7 @@ use std::{fmt::Write, path::Path};
 fn example() -> Ui {
     let room = Id::new();
     let mut ui = Ui::new(View {
+        people: vec![],
         name: "@maya".into(),
         focus: Focus {
             room: Some(room),
@@ -28,6 +29,7 @@ fn example() -> Ui {
             Card {
                 id: room,
                 title: "Night train".into(),
+                summary: "Look for a yellow scarf.".into(),
                 state: "active",
                 direct: false,
                 unread: 0,
@@ -36,6 +38,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Ren @ren".into(),
+                summary: "See you on board.".into(),
                 state: "active",
                 direct: true,
                 unread: 2,
@@ -44,6 +47,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Listening club".into(),
+                summary: "[File] playlist.md".into(),
                 state: "active",
                 direct: false,
                 unread: 0,
@@ -52,6 +56,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Mira @mira".into(),
+                summary: "Private request".into(),
                 state: "request",
                 direct: true,
                 unread: 0,
@@ -60,6 +65,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Field notes".into(),
+                summary: "We found the trail.".into(),
                 state: "active",
                 direct: false,
                 unread: 0,
@@ -68,6 +74,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Jo @jo".into(),
+                summary: "[Image] map.png".into(),
                 state: "active",
                 direct: true,
                 unread: 0,
@@ -79,7 +86,7 @@ fn example() -> Ui {
             [
                 (ren, "ren", "19:03", "Found three window seats in coach 8."),
                 (ren, "ren", "19:04", "We're all on the same side."),
-                (maya, "maya", "19:05", "Perfect. Which platform?"),
+                (maya, "maya", "19:05", "Thanks, @ren! Which platform?"),
                 (jo, "jo", "19:06", "Platform 4, past the bakery."),
                 (jo, "jo", "19:06", "station-map.pdf"),
                 (ren, "ren", "19:07", "I'll wait under the big clock."),
@@ -87,45 +94,66 @@ fn example() -> Ui {
             ]
             .into_iter()
             .enumerate()
-            .map(|(n, (sender, who, time, text))| Message {
-                heading: format!("@{who}"),
-                position: 101 + n as u64,
-                sender,
-                when: super::session::Timestamp {
-                    day: "2026-12-24".into(),
-                    short: time.into(),
-                    full: format!("2026-12-24 {time}:00 UTC+00:00"),
-                },
-                original: (n == 4).then(|| {
-                    let attachment = Attachment {
-                        file: Uploaded {
-                            size: 84231,
-                            digest: sha(b"example"),
-                        },
-                        name: text.into(),
-                        key: Secret::random(),
-                        preview: None,
-                    };
-                    let line = chat_client::Line {
-                        id: Id::new(),
-                        user: sender,
-                        room,
-                        position: 105,
-                        sent: 0,
-                        content: attachment.content().unwrap(),
-                    };
-                    chat_client::Original::from_line(&line)
-                        .unwrap()
-                        .unwrap()
-                        .into()
-                }),
-                text: if n == 4 {
-                    Message::caption(text, "File", 84231, 105)
-                } else {
-                    text.into()
-                },
-                mine: sender == maya,
-                breaks: vec![],
+            .map(|(n, (sender, who, time, text))| {
+                let (display, mentions) = super::people::expand(
+                    text.to_owned(),
+                    &[super::people::Person {
+                        name: "ren".into(),
+                        display: "Ren".into(),
+                        member: true,
+                        ..Default::default()
+                    }],
+                );
+                Message {
+                    heading: match who {
+                        "ren" => "Ren",
+                        "maya" => "Maya",
+                        _ => "Jo",
+                    }
+                    .into(),
+                    handle: format!("@{who}"),
+                    recalled: false,
+                    mentions,
+                    quote: None,
+                    position: 101 + n as u64,
+                    sender,
+                    when: super::session::Timestamp {
+                        day: "2026-12-24".into(),
+                        short: time.into(),
+                        full: format!("2026-12-24 {time}:00 UTC+00:00"),
+                    },
+                    original: (n == 4).then(|| {
+                        let attachment = Attachment {
+                            file: Uploaded {
+                                size: 84231,
+                                digest: sha(b"example"),
+                            },
+                            name: text.into(),
+                            key: Secret::random(),
+                            preview: None,
+                        };
+                        let line = chat_client::Line {
+                            id: Id::new(),
+                            user: sender,
+                            room,
+                            position: 105,
+                            sent: 0,
+                            reply_to: None,
+                            content: attachment.content().unwrap(),
+                        };
+                        chat_client::Original::from_line(&line)
+                            .unwrap()
+                            .unwrap()
+                            .into()
+                    }),
+                    text: if n == 4 {
+                        Message::caption(text, "File", 84231, 105)
+                    } else {
+                        display
+                    },
+                    mine: sender == maya,
+                    breaks: vec![],
+                }
             })
             .collect()
         },
@@ -225,9 +253,10 @@ fn terminal_preview() -> anyhow::Result<()> {
         svg,
         "<metadata><![CDATA[DejaVu Sans Mono 2.37\n{license}]]></metadata>\n<defs>"
     )?;
-    let mut body = String::from(
-        r##"<rect width="1000" height="480" rx="16" fill="#0f1623"/>
-"##,
+    let mut body = format!(
+        r#"<rect width="1000" height="480" rx="16" fill="{}"/>
+"#,
+        rgb(super::colors().background)
     );
     for row in 0..h {
         let y = 20 + row * 20;
@@ -240,7 +269,7 @@ fn terminal_preview() -> anyhow::Result<()> {
             }
             let x = 20 + start * 10;
             let width = (end - start) * 10;
-            if !matches!(cell.bg, Color::Rgb(15, 22, 35) | Color::Reset) {
+            if cell.bg != super::colors().background && cell.bg != Color::Reset {
                 writeln!(
                     body,
                     r#"<rect x="{x}" y="{y}" width="{width}" height="20" fill="{}"/>"#,
@@ -280,9 +309,10 @@ fn terminal_preview() -> anyhow::Result<()> {
     svg.push_str(&body);
     writeln!(
         svg,
-        r##"<rect x="{}" y="{}" width="2" height="18" fill="#67eccf"/>"##,
+        r##"<rect x="{}" y="{}" width="2" height="18" fill="{}"/>"##,
         20 + cursor.x * 10,
-        21 + cursor.y * 20
+        21 + cursor.y * 20,
+        rgb(super::colors().primary)
     )?;
     svg.push_str("</svg>\n");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/assets/terminal.svg");

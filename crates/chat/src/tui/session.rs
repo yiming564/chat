@@ -1,5 +1,8 @@
 //! Serialize all uses of the device, including background synchronization.
-use super::files::{self, Upload};
+use super::{
+    files::{self, Upload},
+    people::{self, Mention, Person},
+};
 use crate::{
     clean,
     i18n::{error, tr, trf},
@@ -11,7 +14,7 @@ use chat_protocol::{
     Id,
     room::{Action, RoomType},
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
@@ -30,6 +33,7 @@ pub struct Card {
     pub direct: bool,
     pub unread: usize,
     pub detail: String,
+    pub summary: String,
 }
 
 pub struct Timestamp {
@@ -70,6 +74,10 @@ pub struct Message {
     pub position: u64,
     pub sender: Id,
     pub heading: String,
+    pub handle: String,
+    pub recalled: bool,
+    pub quote: Option<String>,
+    pub mentions: Vec<Mention>,
     pub when: Timestamp,
     pub text: String,
     pub original: Option<Arc<Original>>,
@@ -94,9 +102,24 @@ impl Message {
         format!("{name} · {kind} · {display} · #{position}")
     }
 
-    fn capture(client: &Client, row: chat_client::Line) -> Result<Self> {
+    fn capture(client: &Client, row: chat_client::Line, people: &[Person]) -> Result<Self> {
+        let recalled = client.recalled(row.position);
+        let quote = if row.reply_to.is_none() {
+            None
+        } else {
+            Some(match client.quoted(&row)? {
+                Some(parent) => format!(
+                    "{} · {}",
+                    client.handle(parent.user),
+                    excerpt(client, &parent)?
+                ),
+                None => tr("Original unavailable", "原消息不可见").into(),
+            })
+        };
         let original = Original::from_line(&row)?.map(Arc::new);
-        let text = if let Some(a) = &original {
+        let text = if recalled {
+            tr("[recalled]", "[已撤回]").into()
+        } else if let Some(a) = &original {
             let kind = if let Some(p) = a.preview() {
                 format!(
                     "{} {} {}×{}",
@@ -112,10 +135,19 @@ impl Message {
         } else {
             clean(&row.content.display()?)
         };
+        let (text, mentions) = if original.is_some() || recalled {
+            (text, vec![])
+        } else {
+            people::expand(text, people)
+        };
         Ok(Self {
+            quote,
+            recalled,
+            mentions,
+            handle: client.handle(row.user),
             position: row.position,
             sender: row.user,
-            heading: client.handle(row.user),
+            heading: client.contact(row.user)?.display().to_owned(),
             when: Timestamp::local(row.sent),
             text,
             original,
@@ -125,7 +157,58 @@ impl Message {
     }
 }
 
+fn excerpt(c: &Client, line: &chat_client::Line) -> Result<String> {
+    if c.recalled(line.position) {
+        return Ok(tr("[recalled]", "[已撤回]").into());
+    }
+    if let Some(file) = Original::from_line(line)? {
+        let tag = if file.preview().is_some() {
+            tr("Image", "图片")
+        } else {
+            tr("File", "文件")
+        };
+        return Ok(format!("[{tag}] {}", file.name()));
+    }
+    let value = line.content.display()?;
+    let short: String = value.chars().take(160).collect();
+    Ok(clean(&short)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+// Only decrypt a room's last row again when the preview has changed.
+#[derive(Default)]
+pub struct Summaries(BTreeMap<Id, (u64, bool, String)>);
+
+impl Summaries {
+    fn get(&mut self, c: &Client, room: Id, state: &str, direct: bool) -> Result<String> {
+        if state == "request" {
+            return Ok(if direct {
+                tr("Private request", "私聊请求")
+            } else {
+                tr("Group invitation", "群组邀请")
+            }
+            .into());
+        }
+        let Some(pos) = c.last_position(room) else {
+            return Ok(tr("No messages yet", "暂无消息").into());
+        };
+        let recalled = c.recalled(pos);
+        if let Some((n, hidden, text)) = self.0.get(&room)
+            && *n == pos
+            && *hidden == recalled
+        {
+            return Ok(text.clone());
+        }
+        let text = excerpt(c, &c.message(room, pos)?)?;
+        self.0.insert(room, (pos, recalled, text.clone()));
+        Ok(text)
+    }
+}
+
 pub struct View {
+    pub people: Vec<Person>,
     pub name: String,
     pub cards: Vec<Card>,
     pub focus: Focus,
@@ -139,10 +222,11 @@ impl View {
         self.cards.iter().find(|c| Some(c.id) == self.focus.room)
     }
 
-    pub fn capture(c: &mut Client, mut focus: Focus) -> Result<Self> {
+    pub fn capture(c: &mut Client, mut focus: Focus, cache: &mut Summaries) -> Result<Self> {
         if focus.room.is_none() {
             focus.room = c.rooms().keys().next().copied();
         }
+        let people = people::known(c, focus.room);
         let mut total = 0;
         let mut messages = Vec::new();
         if let Some(id) = focus.room {
@@ -151,7 +235,7 @@ impl View {
                 total = c.history_len(id);
                 focus.skip = focus.skip.min(total.saturating_sub(1));
                 for row in c.history(id, focus.skip, PAGE)? {
-                    messages.push(Message::capture(c, row)?);
+                    messages.push(Message::capture(c, row, &people)?);
                 }
                 if focus.skip == 0 && c.unread(id) > 0 {
                     c.mark_read(id)?;
@@ -187,16 +271,19 @@ impl View {
                     c.handle(r.owner)
                 )
             };
+            let state = status(c, r);
             cards.push(Card {
+                summary: cache.get(c, id, state, direct)?,
                 id,
                 title: c.title(r),
-                state: status(c, r),
+                state,
                 direct,
                 unread: c.unread(id),
                 detail,
             });
         }
         Ok(Self {
+            people,
             name: format!("@{}", c.username()),
             cards,
             focus,
@@ -212,11 +299,13 @@ pub enum Task {
     Sync,
     Input(String),
     Upload(Upload),
+    Recall(u64),
 }
 
 pub struct Job {
     pub focus: Focus,
     pub task: Task,
+    pub reply_to: Option<u64>,
 }
 
 pub struct Panel {
@@ -242,7 +331,7 @@ pub struct Outcome {
 pub struct Reply {
     pub view: Result<View>,
     pub result: Result<Outcome>,
-    pub retry: Option<String>,
+    pub retry: Option<(String, Option<u64>)>,
     pub syncing: bool,
 }
 
@@ -270,8 +359,8 @@ fn identity(c: &Client, id: Id) -> Result<Panel> {
     ];
     if id != c.user() {
         lines.push(trf!(
-            "Then run /verify {} FINGERPRINT",
-            "确认后运行 /verify {} FINGERPRINT",
+            "Then run /verify @{} FINGERPRINT",
+            "确认后运行 /verify @{} FINGERPRINT",
             person.name()
         ));
     }
@@ -295,8 +384,8 @@ fn members(c: &Client, room: Id) -> Result<Panel> {
         };
         lines.push(format!(
             "{role} · {} {} {}",
-            c.handle(user),
             person.display(),
+            c.handle(user),
             if person.verified { "✓" } else { "" }
         ));
     }
@@ -306,12 +395,17 @@ fn members(c: &Client, room: Id) -> Result<Panel> {
     })
 }
 
-async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome> {
+async fn submit(
+    c: &mut Client,
+    focus: &mut Focus,
+    text: &str,
+    reply_to: Option<u64>,
+) -> Result<Outcome> {
     let mut result = Outcome::default();
     let selected = focus.room;
-    let room = || selected.context("open a room first with /dm USER or /group NAME");
+    let room = || selected.context("open a room first with /dm @USER or /group NAME");
     if !text.starts_with('/') || text.starts_with("//") {
-        c.send(room()?, text.strip_prefix('/').unwrap_or(text))
+        c.send_text(room()?, text.strip_prefix('/').unwrap_or(text), reply_to)
             .await?;
         focus.skip = 0;
         if let Err(e) = c.sync().await {
@@ -326,7 +420,14 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
     ensure!(!text.contains('\n'), "commands must fit on one line");
     let (op, arg) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
     let arg = arg.trim();
-    let name = arg.strip_prefix('@').unwrap_or(arg);
+    let name = if super::commands::takes_user(op) {
+        arg.strip_prefix('@').filter(|s| !s.is_empty()).context(tr(
+            "Use @username to identify an account",
+            "请用 @username 指定账号",
+        ))?
+    } else {
+        arg
+    };
     match op {
         "/sync" => {
             c.sync().await?;
@@ -350,9 +451,10 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
             result.panel = Some(identity(c, id)?);
         }
         "/verify" => {
-            let (user, print) = name
-                .split_once(' ')
-                .context("use /verify USER FINGERPRINT")?;
+            let (user, print) = name.split_once(' ').context(tr(
+                "Use /verify @USER FINGERPRINT",
+                "请使用 /verify @USER FINGERPRINT",
+            ))?;
             c.verify(user, print.trim()).await?;
             result.notice = Some(trf!("Verified @{user}", "已核验 @{user}"));
         }
@@ -405,10 +507,15 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
     Ok(result)
 }
 
-async fn upload(c: &mut Client, focus: &mut Focus, upload: &Upload) -> Result<Outcome> {
+async fn upload(
+    c: &mut Client,
+    focus: &mut Focus,
+    upload: &Upload,
+    reply_to: Option<u64>,
+) -> Result<Outcome> {
     let room = focus.room.context("choose an active room")?;
     for path in &upload.paths {
-        if let Err(err) = c.send_file(room, path, upload.kind).await {
+        if let Err(err) = c.send_file_reply(room, path, upload.kind, reply_to).await {
             // The status row clips long paths. Keep the cause visible first.
             bail!("{} · {}", error(&err), path.display());
         }
@@ -432,26 +539,44 @@ async fn upload(c: &mut Client, focus: &mut Focus, upload: &Upload) -> Result<Ou
     })
 }
 
-pub async fn work(mut client: Client, mut jobs: mpsc::Receiver<Job>, replies: mpsc::Sender<Reply>) {
+pub async fn work(
+    mut client: Client,
+    mut cache: Summaries,
+    mut jobs: mpsc::Receiver<Job>,
+    replies: mpsc::Sender<Reply>,
+) {
     while let Some(mut job) = jobs.recv().await {
         let syncing = matches!(job.task, Task::Sync);
         let before = client.pending();
         let result = match &job.task {
             Task::Sync => client.sync().await.map(|_| Outcome::default()),
             Task::Read => Ok(Outcome::default()),
-            Task::Upload(file) => upload(&mut client, &mut job.focus, file).await,
-            Task::Input(text) => submit(&mut client, &mut job.focus, text).await,
+            Task::Upload(file) => upload(&mut client, &mut job.focus, file, job.reply_to).await,
+            Task::Input(text) => submit(&mut client, &mut job.focus, text, job.reply_to).await,
+            Task::Recall(n) => {
+                async {
+                    client
+                        .recall(job.focus.room.context("choose an active room")?, *n)
+                        .await?;
+                    client.sync().await?;
+                    Ok(Outcome {
+                        notice: Some(trf!("Recalled #{n}", "已撤回 #{n}")),
+                        ..Outcome::default()
+                    })
+                }
+                .await
+            }
         };
         let retry = match job.task {
             Task::Input(text)
                 if result.is_err()
                     && (client.pending().is_none() || client.pending() == before) =>
             {
-                Some(text)
+                Some((text, job.reply_to))
             }
             _ => None,
         };
-        let view = View::capture(&mut client, job.focus);
+        let view = View::capture(&mut client, job.focus, &mut cache);
         if replies
             .send(Reply {
                 view,

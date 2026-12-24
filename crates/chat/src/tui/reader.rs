@@ -1,10 +1,11 @@
 //! A modal reader. Its future belongs to the open message, so closing the
 //! reader or changing messages cancels pending I/O and discards stale work.
+use super::colors;
 use super::{
     controls::{Action, Controls},
     document::{Document, Page},
     graphics::Graphics,
-    render::{ACCENT, ACTIVE, AMBER, BG, ERROR, MUTED, TEXT, panel, truncate},
+    render::{panel, truncate},
     session::Message,
 };
 use crate::i18n::{error, tr, trf};
@@ -42,7 +43,9 @@ pub struct Reader {
     pub position: u64,
     sender: String,
     timestamp: String,
-    file: Option<(String, u64)>,
+    handle: String,
+    file: String,
+    bytes: u64,
     content: Content,
     progress: watch::Receiver<u64>,
     job: Option<Job>,
@@ -79,7 +82,7 @@ async fn download(file: Arc<Original>, api: Api, tx: watch::Sender<u64>) -> Resu
                 Ok((format, image)) => Content::Image(format, Arc::new(image)),
                 Err(_) if file.preview().is_some() => Content::Notice(
                     tr("Cannot decode this image within preview limits. Save the original to inspect it.",
-                        "无法在预览限制内解码图片。可另存原件后查看。").into(), AMBER),
+                        "无法在预览限制内解码图片。可另存原件后查看。").into(), colors().warning),
                 Err(_) => Content::Document(Arc::new(Document::file(file.name(), &bytes))),
             }
         } else {
@@ -90,27 +93,26 @@ async fn download(file: Arc<Original>, api: Api, tx: watch::Sender<u64>) -> Resu
 }
 
 impl Reader {
-    pub fn new(message: &Message) -> Self {
-        let content = match &message.original {
-            Some(file) if file.size() > ORIGINAL_LIMIT => Content::Notice(
+    pub fn new(message: &Message, file: &Arc<Original>) -> Self {
+        let content = if file.size() > ORIGINAL_LIMIT {
+            Content::Notice(
                 tr(
                     "The preview limit is 64 MiB. Save the full attachment to open it locally.",
                     "预览上限为 64 MiB。可另存完整附件后在本地打开。",
                 )
                 .into(),
-                AMBER,
-            ),
-            Some(file) => Content::Download(file.clone()),
-            None => Content::Document(Arc::new(Document::message(message.text.clone()))),
+                colors().warning,
+            )
+        } else {
+            Content::Download(file.clone())
         };
         Self {
             position: message.position,
             sender: message.heading.clone(),
+            handle: message.handle.clone(),
             timestamp: message.when.full.clone(),
-            file: message
-                .original
-                .as_ref()
-                .map(|f| (f.name().into(), f.size())),
+            file: file.name().into(),
+            bytes: file.size(),
             content,
             progress: watch::channel(0).1,
             job: None,
@@ -120,10 +122,6 @@ impl Reader {
             picture: None,
             height: 0,
         }
-    }
-
-    pub fn can_save(&self) -> bool {
-        self.file.is_some()
     }
 
     pub fn toggle(&mut self) {
@@ -209,7 +207,7 @@ pub async fn update(slot: &mut Option<Reader>, api: &Api) {
                     "无法预览 · {}",
                     crate::clean(&error(&e))
                 ),
-                ERROR,
+                colors().danger,
             )
         }
     }
@@ -224,22 +222,22 @@ impl Reader {
         offset: &mut usize,
     ) {
         let bounds = frame.area();
-        let name = trf!("Message #{}", "消息 #{}", self.position);
-        let title = if let Some((file, _)) = &self.file {
-            format!("{name} · {file}")
-        } else {
-            name
-        };
+        let title = trf!(
+            "Attachment #{} · {}",
+            "附件 #{} · {}",
+            self.position,
+            self.file
+        );
         let title = truncate(&title, bounds.width.saturating_sub(5) as usize);
         let hint = if bounds.width > 56 {
             tr(
-                " ←/→ messages · PgUp/PgDn · Esc close ",
-                " ←/→ 切换消息 · PgUp/PgDn 翻页 · Esc 关闭 ",
+                " ←/→ attachments · PgUp/PgDn · Esc close ",
+                " ←/→ 切换附件 · PgUp/PgDn 翻页 · Esc 关闭 ",
             )
         } else {
             " Esc "
         };
-        let block = panel(&title).title_bottom(Line::from(hint).fg(MUTED).right_aligned());
+        let block = panel(&title).title_bottom(Line::from(hint).fg(colors().muted).right_aligned());
         let inner = block.inner(bounds).inner(Margin::new(1, 0));
         frame.render_widget(block, bounds);
         let row = |y| Rect::new(inner.x, y, inner.width, 1);
@@ -247,8 +245,14 @@ impl Reader {
         let mut y = inner.y;
         let time = self.timestamp.as_str();
         let sender = if width >= time.width() + 12 {
-            let user = truncate(&self.sender, width - time.width() - 3);
-            Line::from(vec![user.fg(ACCENT).bold(), format!(" · {time}").fg(MUTED)])
+            let mut line = Line::from(super::render::identity(
+                &self.sender,
+                &self.handle,
+                width - time.width() - 3,
+                colors().primary,
+            ));
+            line.push_span(format!(" · {time}").fg(colors().muted));
+            line
         } else {
             let (date, detail) = if time.width() > width {
                 time.split_once(' ').unwrap_or(("", time))
@@ -260,17 +264,21 @@ impl Reader {
             } else {
                 format!(" · {date}")
             };
-            let user = truncate(&self.sender, width.saturating_sub(suffix.width()));
-            frame.render_widget(
-                Line::from(vec![user.fg(ACCENT).bold(), suffix.fg(MUTED)]),
-                row(y),
-            );
+            let mut line = Line::from(super::render::identity(
+                &self.sender,
+                &self.handle,
+                width.saturating_sub(suffix.width()),
+                colors().primary,
+            ));
+            line.push_span(suffix.fg(colors().muted));
+            frame.render_widget(line, row(y));
             y += 1;
-            Line::from(detail).fg(MUTED)
+            Line::from(detail).fg(colors().muted)
         };
         frame.render_widget(Paragraph::new(sender), row(y));
         y += 1;
-        if let Some((_, bytes)) = &self.file {
+        {
+            let bytes = self.bytes;
             let info = match &self.content {
                 Content::Document(doc) => doc.label.clone(),
                 Content::Image(format, image) => {
@@ -286,7 +294,10 @@ impl Reader {
             if !info.is_empty() {
                 label.push_str(&format!(" · {info}"));
             }
-            frame.render_widget(Paragraph::new(truncate(&label, width)).fg(MUTED), row(y));
+            frame.render_widget(
+                Paragraph::new(truncate(&label, width)).fg(colors().muted),
+                row(y),
+            );
             y += 1;
         }
         if let Content::Document(doc) = &self.content
@@ -297,7 +308,7 @@ impl Reader {
                     "Partial preview · Save as for the complete file",
                     "仅预览部分内容 · 可另存完整文件",
                 ))
-                .fg(AMBER),
+                .fg(colors().warning),
                 row(y),
             );
             y += 1;
@@ -322,22 +333,28 @@ impl Reader {
                         "下载并校验中 · {done}%"
                     )
                 };
-                note(frame, area, &state, ACCENT);
+                note(frame, area, &state, colors().primary);
             }
             Content::Notice(text, color) => note(frame, area, text, *color),
-            Content::Document(_) if matches!(self.file, Some((_, 0))) => {
-                note(frame, area, tr("Empty file", "空文件"), MUTED);
+            Content::Document(_) if self.bytes == 0 => {
+                note(frame, area, tr("Empty file", "空文件"), colors().muted);
             }
             Content::Document(_) if let Some(page) = &self.page => {
                 *offset = (*offset).min(page.len().saturating_sub(self.height));
-                let visible = page.visible(*offset, self.height);
-                frame.render_widget(Paragraph::new(visible).fg(TEXT), area);
+                let mut visible = page.visible(*offset, self.height);
+                if let Some((x, y)) = controls.hover
+                    && area.contains((x, y).into())
+                    && let Some(line) = visible.get_mut(usize::from(y - area.y))
+                {
+                    Page::hover(line, usize::from(x - area.x));
+                }
+                frame.render_widget(Paragraph::new(visible).fg(colors().foreground), area);
                 if page.len() > self.height {
                     let text =
                         format!(" {}–{}/{} ", *offset + 1, *offset + self.height, page.len());
                     if text.width() + title.width() + 6 < usize::from(bounds.width) {
                         frame.render_widget(
-                            Paragraph::new(text).fg(MUTED).right_aligned(),
+                            Paragraph::new(text).fg(colors().muted).right_aligned(),
                             Rect::new(bounds.x + 1, bounds.y, bounds.width - 3, 1),
                         );
                     }
@@ -357,28 +374,15 @@ impl Reader {
                 frame,
                 area,
                 tr("Image display is off", "图片显示已关闭"),
-                MUTED,
+                colors().muted,
             ),
-            _ => note(frame, area, tr("Rendering…", "渲染中…"), MUTED),
+            _ => note(frame, area, tr("Rendering…", "渲染中…"), colors().muted),
         }
     }
 
     fn buttons(&self, frame: &mut Frame<'_>, controls: &mut Controls, area: Rect) {
-        let mut x = area.x;
-        let mut button = |label: &str, action, main| {
-            let width = label.width() as u16 + 2;
-            if x.saturating_add(width) > area.right() {
-                return;
-            }
-            let rect = Rect::new(x, area.y, width, 1);
-            let (fg, bg) = if main { (BG, ACCENT) } else { (TEXT, ACTIVE) };
-            frame.render_widget(Paragraph::new(label).fg(fg).bg(bg).bold().centered(), rect);
-            controls.hit(rect, action);
-            x = rect.right() + 1;
-        };
-        if self.can_save() {
-            button(tr("Save as", "另存为"), Action::Save, true);
-        }
+        let mut button = super::render::action_row(frame, controls, area);
+        button(tr("Save as", "另存为"), Action::Save, true);
         button(tr("Close", "关闭"), Action::Close, false);
         match &self.content {
             Content::Document(doc) if doc.can_toggle() => {

@@ -9,9 +9,9 @@ Give the [messenger](../specs/messaging.md) a selectable, keyboard-accessible ti
 ## Steps
 
 - [x] Add encrypted replies and sender-only recalls. Resolve targets within a room after verification, also on history restore. Show a placeholder for recalled messages. Keep the original ciphertext and attachments on the relay.
-- [ ] Add confirmed local logout in the session and account chooser. Keep lock, logout and remote device revocation distinct.
-- [ ] Reserve Tab for completion. Require `@username` for TUI user arguments and complete known users locally. Keep CLI usernames unchanged.
-- [ ] Add two-row room summaries, styled mentions, hover, selection, copy and a contextual menu. A second click opens attachments only.
+- [x] Add confirmed local logout in the session and account chooser. Keep lock, logout and remote device revocation distinct.
+- [x] Reserve Tab for completion. Require `@username` for TUI user arguments and complete known users locally. Keep CLI usernames unchanged.
+- [x] Add two-row room summaries, styled mentions, hover, selection, copy and a contextual menu. A second click opens attachments only.
 - [ ] Use semantic palette roles and a local-only TUI palette editor. Improve Markdown lists, wrapping, tasks, quotes, tables, links and fences.
 - [ ] Review all crates, deployment and tests. Consolidate duplicate work and cover changed interactions in focused checks.
 
@@ -20,6 +20,9 @@ Give the [messenger](../specs/messaging.md) a selectable, keyboard-accessible ti
 The baseline is `v0.3.1`. Reuse unchanged capacity, deployment and release checks. Record affected checks as they finish.
 
 - The focused message tests cover canonical references, nesting rejection and the 1 MiB reply boundary. `python3 tests/integration.py --actions` passed with different inbox positions, account ownership checks, archive restore, attachment access after recall and selective local logout.
+
+- `--terminal-only` passed with live PTYs covering login, locking, both logout paths, commands, mentions, cross-row selection, clipboard bytes, reply, recall, the reader and image protocols. `--upgrade-from` with the published 0.3.1 binaries passed on the same profile and database, including bidirectional delivery.
+- Switched the default palette to Dusk and regenerated the 96 × 22 terminal SVG. Targeted document tests checked list structure, Unicode link hover, hanging indents, escaping, code, tables and source mode. The standalone editor stays outside Git. Verify its expanded preview templates and repeat the affected reader scenario after layout changes.
 
 ## Design references
 

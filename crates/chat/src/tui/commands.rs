@@ -1,4 +1,8 @@
 //! The popup and help screen share one list of stable command names.
+use super::{
+    editor::Editor,
+    people::{self, Person},
+};
 use crate::i18n::tr;
 
 pub struct Command {
@@ -25,7 +29,13 @@ impl Command {
         format!(
             "{}{}",
             self.name,
-            if self.args.is_empty() { "" } else { " " }
+            if self.args.is_empty() {
+                ""
+            } else if self.args.starts_with('@') {
+                " @"
+            } else {
+                " "
+            }
         )
     }
 }
@@ -39,7 +49,7 @@ macro_rules! commands {
 }
 
 commands![
-    ("/dm", "USER", "Open a private conversation", "发起私聊"),
+    ("/dm", "@USER", "Open a private conversation", "发起私聊"),
     ("/group", "NAME", "Create a group", "创建群组"),
     (
         "/file",
@@ -66,11 +76,24 @@ commands![
         "将附件 N 保存到新文件"
     ),
     (
-        "/info",
-        "[N]",
-        "Inspect a message on this page",
-        "查看本页消息详情"
+        "/reply",
+        "N",
+        "Reply to a message on this page",
+        "回复本页消息"
     ),
+    (
+        "/recall",
+        "N",
+        "Recall one of your messages",
+        "撤回自己的消息"
+    ),
+    (
+        "/copy",
+        "[N]",
+        "Copy the selection or a message",
+        "复制选区或指定消息"
+    ),
+    ("/info", "[N]", "Preview a file or image", "预览文件或图片"),
     (
         "/accept",
         "",
@@ -85,14 +108,14 @@ commands![
         "Show members and invitations",
         "查看成员和邀请"
     ),
-    ("/invite", "USER", "Invite to this group", "邀请用户入群"),
+    ("/invite", "@USER", "Invite to this group", "邀请用户入群"),
     (
         "/remove",
-        "USER",
+        "@USER",
         "Remove a member or invitation",
         "移除成员或撤销邀请"
     ),
-    ("/transfer", "USER", "Transfer ownership", "转让群主身份"),
+    ("/transfer", "@USER", "Transfer ownership", "转让群主身份"),
     ("/rename", "NAME", "Rename this group", "修改群名"),
     ("/leave", "", "Leave this group", "退出群组"),
     ("/dissolve", "", "Close this group for everyone", "解散群组"),
@@ -104,13 +127,13 @@ commands![
     ),
     (
         "/lookup",
-        "USER",
+        "@USER",
         "Inspect an account fingerprint",
         "查看账号指纹"
     ),
     (
         "/verify",
-        "USER FINGERPRINT",
+        "@USER FINGERPRINT",
         "Compare and mark verified",
         "比对指纹并标为已核验"
     ),
@@ -126,6 +149,12 @@ commands![
         "",
         "Lock and choose an account",
         "锁定并选择账号"
+    ),
+    (
+        "/logout",
+        "",
+        "Remove this local account",
+        "登出并移除此本机账号"
     ),
     ("/lock", "", "Lock the current account", "锁定当前账号"),
     (
@@ -143,6 +172,12 @@ commands![
     ("/quit", "", "Close this session", "退出客户端"),
 ];
 
+pub fn takes_user(name: &str) -> bool {
+    COMMANDS
+        .iter()
+        .any(|c| c.name == name && c.args.starts_with('@'))
+}
+
 pub fn matches(input: &str) -> Vec<&'static Command> {
     if !input.starts_with('/') || input.starts_with("//") || input.contains(char::is_whitespace) {
         return vec![];
@@ -153,6 +188,68 @@ pub fn matches(input: &str) -> Vec<&'static Command> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+pub enum Choice {
+    Command(&'static Command),
+    Person(usize),
+}
+
+/// Match a command name or the username at the cursor. Complete only the
+/// first argument of a user command. File paths and fingerprints stay literal.
+pub fn choices(editor: &Editor, people: &[Person]) -> Vec<Choice> {
+    let text = editor.text.as_str();
+    let mut command = None;
+    if text.starts_with('/') && !text.starts_with("//") {
+        let Some((name, _)) = text.split_once(' ') else {
+            return matches(text).into_iter().map(Choice::Command).collect();
+        };
+        if !takes_user(name) {
+            return vec![];
+        }
+        command = Some(name);
+    }
+    let Some(range) = people::token(text, editor.cursor) else {
+        return vec![];
+    };
+    if let Some(cmd) = command
+        && text[..range.start].trim() != cmd
+    {
+        return vec![];
+    }
+    let word = &text[range.start + 1..editor.cursor];
+    // Rank exact-case usernames first, then case-insensitive prefixes and
+    // display names. Insert the directory spelling even for a fuzzy match.
+    let folded = word.to_lowercase();
+    let mut found = vec![];
+    for (i, p) in people.iter().enumerate() {
+        let include = match command {
+            None => p.member,
+            Some("/remove") => !p.own && (p.member || p.invited),
+            Some("/transfer") => !p.own && p.member,
+            Some("/invite") => !p.own && !p.member && !p.invited,
+            Some("/dm" | "/verify") => !p.own,
+            _ => true,
+        };
+        if !include {
+            continue;
+        }
+        let rank = if p.name == word {
+            0
+        } else if p.name.starts_with(word) {
+            1
+        } else if p.name.to_ascii_lowercase().starts_with(&folded) {
+            2
+        } else if p.display.to_lowercase().contains(&folded) {
+            3
+        } else {
+            continue;
+        };
+        found.push((rank, i));
+    }
+    found.sort_unstable();
+    found.into_iter().map(|(_, i)| Choice::Person(i)).collect()
+}
+
 pub fn help() -> Vec<String> {
     let mut lines = vec![
         tr(
@@ -160,8 +257,8 @@ pub fn help() -> Vec<String> {
             "Enter 发送或执行 · Alt+Enter 换行",
         ),
         tr(
-            "Tab/↑↓ Complete or change rooms",
-            "Tab/↑↓ 补全命令或切换房间",
+            "Tab complete · ↑↓ choose · Alt+↑↓ rooms",
+            "Tab 补全 · ↑↓ 选择 · Alt+↑↓ 切换房间",
         ),
         tr(
             "PgUp/PgDn Scroll · mouse wheel also works",
@@ -172,16 +269,28 @@ pub fn help() -> Vec<String> {
             "拖动房间分隔线 · Alt+←/→ 调整宽度 · Alt+0 重置",
         ),
         tr(
-            "Click a message or F3 for its time and attachment details.",
-            "单击消息或按 F3 查看时间和附件详情。",
+            "Click to select · click again or F3 to preview an attachment",
+            "单击选中 · 再次单击或按 F3 预览附件",
+        ),
+        tr(
+            "Drag or Shift+↑↓ to extend · Ctrl+C copy · Ctrl+Y paste",
+            "拖选或 Shift+↑↓ 扩选 · Ctrl+C 复制 · Ctrl+Y 粘贴",
+        ),
+        tr(
+            "Ctrl+↑↓ select · right-click or F6 actions · Ctrl+R reply",
+            "Ctrl+↑↓ 选中 · 右键或 F6 打开菜单 · Ctrl+R 回复",
+        ),
+        tr(
+            "Type @ to mention a member or complete a username.",
+            "输入 @ 提及房间成员或补全用户名。",
         ),
         tr(
             "Drop a local file, check the destination, then confirm.",
             "拖放本地文件，检查目标房间后再确认。",
         ),
         tr(
-            "F1 help · F2 lock · Esc close · Ctrl+U clear · Ctrl+C quit",
-            "F1 帮助 · F2 锁定 · Esc 关闭 · Ctrl+U 清空 · Ctrl+C 退出",
+            "F1 help · F2 lock · Esc close · Ctrl+U clear · Ctrl+D quit",
+            "F1 帮助 · F2 锁定 · Esc 关闭 · Ctrl+U 清空 · Ctrl+D 退出",
         ),
         tr(
             "//text Send a literal leading slash",
@@ -205,7 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn completion_is_confined_to_command_names() {
+    fn command_names_are_unique_and_ignore_message_text() {
         assert!(matches("private /").is_empty());
         assert!(matches("//file").is_empty());
         assert!(matches("/group ").is_empty());

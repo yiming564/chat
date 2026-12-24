@@ -1,5 +1,5 @@
 //! Local-only, bounded document rendering for authenticated attachments.
-use super::render::{ACCENT, AMBER, MUTED, SURFACE, TEXT, VIOLET};
+use super::colors;
 use crate::i18n::{tr, trf};
 use ratatui::{
     style::{Color, Style, Stylize},
@@ -15,10 +15,7 @@ use syntect::{
     highlighting::FontStyle,
     parsing::{SyntaxReference, SyntaxSet},
 };
-use tui_markdown::{
-    Options, StyleSheet,
-    pulldown_cmark::{CodeBlockKind, Event, Options as Extensions, Parser, Tag, TagEnd},
-};
+mod markdown;
 use two_face::theme::{EmbeddedLazyThemeSet, EmbeddedThemeName};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -121,15 +118,6 @@ fn binary(bytes: &[u8]) -> Document {
 }
 
 impl Document {
-    pub fn message(source: String) -> Self {
-        Self {
-            source,
-            label: String::new(),
-            kind: Kind::Text,
-            clipped: false,
-        }
-    }
-
     pub fn file(name: &str, bytes: &[u8]) -> Self {
         if bytes.starts_with(b"%PDF-") || bytes.starts_with(b"PK\x03\x04") {
             return binary(bytes);
@@ -179,60 +167,27 @@ impl Document {
     }
 }
 
-#[derive(Clone)]
-struct MarkdownStyle;
-
-impl StyleSheet for MarkdownStyle {
-    fn heading_marker(&self, _: u8) -> &str {
-        ""
-    }
-    fn heading(&self, level: u8) -> Style {
-        Style::new()
-            .fg(if level == 1 { ACCENT } else { VIOLET })
-            .bold()
-    }
-    fn code(&self) -> Style {
-        Style::new().fg(AMBER).bg(SURFACE)
-    }
-    fn link(&self) -> Style {
-        Style::new().fg(ACCENT).underlined()
-    }
-    fn blockquote(&self) -> Style {
-        Style::new().fg(MUTED).italic()
-    }
-    fn table_header(&self) -> Style {
-        Style::new().fg(TEXT).bold()
-    }
-    fn table_cell(&self) -> Style {
-        Style::new().fg(TEXT)
-    }
-    fn table_border(&self) -> Style {
-        Style::new().fg(MUTED)
-    }
-    fn list_marker(&self) -> Style {
-        Style::new().fg(ACCENT)
-    }
-    fn code_block_fence(&self) -> &str {
-        ""
-    }
-}
-
 fn highlight(
     source: &str,
     syntax: Option<&SyntaxReference>,
     numbered: bool,
     deadline: Instant,
 ) -> Vec<Line<'static>> {
-    let mut painter =
-        syntax.map(|s| HighlightLines::new(s, THEMES.get(EmbeddedThemeName::TwoDark)));
+    let theme = match colors().background {
+        Color::Rgb(r, g, b) if 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 128_000 => {
+            EmbeddedThemeName::InspiredGithub
+        }
+        _ => EmbeddedThemeName::TwoDark,
+    };
+    let mut painter = syntax.map(|s| HighlightLines::new(s, THEMES.get(theme)));
     let digits = source.lines().count().to_string().len();
     let mut lines = Vec::new();
     for (i, raw) in source.split_inclusive('\n').enumerate() {
         let mut line = Line::default();
         if numbered {
-            line.push_span(format!("{:>digits$} │ ", i + 1).fg(MUTED));
+            line.push_span(format!("{:>digits$} │ ", i + 1).fg(colors().muted));
         } else {
-            line.push_span("│ ".fg(ACCENT));
+            line.push_span("│ ".fg(colors().primary));
         }
         // Cap work on minified or adversarial input. The original source
         // stays readable even when the grammar cannot be applied.
@@ -262,90 +217,15 @@ fn highlight(
                 line.push_span(Span::styled(part.to_owned(), s));
             }
         } else {
-            line.push_span(raw.trim_end_matches('\n').to_owned().fg(TEXT));
+            line.push_span(
+                raw.trim_end_matches('\n')
+                    .to_owned()
+                    .fg(colors().foreground),
+            );
         }
         lines.push(line);
     }
     lines
-}
-
-// Pass complete Markdown blocks to the layout engine. Handle top-level code
-// fences ourselves so files and snippets share the same syntax database.
-fn markdown(source: &str, width: u16, deadline: Instant) -> Option<Vec<Line<'static>>> {
-    let options = Options::new(MarkdownStyle).table_width(width.min(240));
-    let extensions = Extensions::ENABLE_TABLES
-        | Extensions::ENABLE_STRIKETHROUGH
-        | Extensions::ENABLE_TASKLISTS
-        | Extensions::ENABLE_GFM;
-    let mut events = Vec::new();
-    let mut lines = Vec::new();
-    let mut depth = 0usize;
-    let mut count = 0;
-    let mut parser = Parser::new_ext(source, extensions);
-    let flush = |events: &mut Vec<Event<'_>>, out: &mut Vec<Line<'static>>| {
-        if events.is_empty() {
-            return;
-        }
-        let text = options.render_events(events.drain(..));
-        for line in text.lines {
-            let style = text.style.patch(line.style);
-            let spans = line
-                .spans
-                .into_iter()
-                .map(|s| {
-                    // Entity expansion can reintroduce controls into clean input.
-                    let plain = crate::clean(&s.content).replace('\n', " ");
-                    Span::styled(plain, style.patch(s.style))
-                })
-                .collect::<Vec<_>>();
-            out.push(Line::from(spans));
-        }
-    };
-    while let Some(event) = parser.next() {
-        count += 1;
-        if count > 32_768 || depth > 32 {
-            return None;
-        }
-        match event {
-            Event::Start(Tag::CodeBlock(kind)) if depth == 0 => {
-                flush(&mut events, &mut lines);
-                let tag = match &kind {
-                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or(""),
-                    CodeBlockKind::Indented => "",
-                };
-                let mut code = String::new();
-                for event in parser.by_ref() {
-                    match event {
-                        Event::End(TagEnd::CodeBlock) => break,
-                        Event::Text(part) => code.push_str(&part),
-                        _ => {}
-                    }
-                }
-                if !lines.is_empty() {
-                    lines.push(Line::default());
-                }
-                let syntax = SYNTAXES.find_syntax_by_token(tag);
-                if !tag.is_empty() {
-                    lines.push(Line::from(vec![
-                        "╭ ".fg(ACCENT),
-                        super::render::truncate(&crate::clean(tag), 32)
-                            .fg(MUTED)
-                            .bold(),
-                    ]));
-                }
-                lines.extend(highlight(&code, syntax, false, deadline));
-                lines.push(Line::default());
-                continue;
-            }
-            Event::Start(Tag::Table(ref columns)) if columns.len() > 32 => return None,
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        events.push(event);
-    }
-    flush(&mut events, &mut lines);
-    Some(lines)
 }
 
 pub fn wrap(text: &str, breaks: &mut Vec<u32>, width: usize) {
@@ -389,6 +269,7 @@ fn flow(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
             .map_or(0, Span::width);
         let mut row = Line::default();
         let mut used = 0;
+        let mut trim_space = false;
         for span in line.spans {
             let mut start = 0;
             let mut words = span.content.split_word_bound_indices().peekable();
@@ -407,20 +288,28 @@ fn flow(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
                     }
                     result.push(std::mem::take(&mut row));
                     if indent > 0 {
-                        row.push_span(format!("{:>indent$}", "│ ").fg(MUTED));
+                        row.push_span(format!("{:>indent$}", "│ ").fg(colors().muted));
                     }
                     start = i;
                     used = indent;
+                    trim_space = indent == 0;
                 }
+                if trim_space && g == " " {
+                    start = i + 1;
+                    continue;
+                }
+                trim_space = false;
                 used += cells;
             }
             if start == 0 {
                 row.push_span(span);
-            } else {
+            } else if start < span.content.len() {
                 row.push_span(Span::styled(span.content[start..].to_owned(), span.style));
             }
         }
-        result.push(row);
+        if !row.spans.is_empty() {
+            result.push(row);
+        }
     }
     result
 }
@@ -435,12 +324,15 @@ impl Page {
         let deadline = Instant::now() + Duration::from_millis(1500);
         if !source {
             let styled = match doc.kind {
-                Kind::Code(syntax) => Some(highlight(&doc.source, Some(syntax), true, deadline)),
-                Kind::Markdown => markdown(&doc.source, width, deadline),
+                Kind::Code(syntax) => Some(flow(
+                    highlight(&doc.source, Some(syntax), true, deadline),
+                    width as usize,
+                )),
+                Kind::Markdown => markdown::layout(&doc.source, width, deadline),
                 _ => None,
             };
             if let Some(lines) = styled.filter(|lines| !lines.is_empty()) {
-                return Self::Styled(flow(lines, width as usize));
+                return Self::Styled(lines);
             }
         }
         let mut breaks = Vec::new();
@@ -452,6 +344,28 @@ impl Page {
         match self {
             Self::Plain(_, offsets) => offsets.len(),
             Self::Styled(lines) => lines.len(),
+        }
+    }
+
+    /// Only style a link on the visible copy. The viewer never opens URLs.
+    pub fn hover(line: &mut Line<'_>, column: usize) {
+        let mut end = 0;
+        for span in &mut line.spans {
+            end += span.width();
+            if end > column {
+                if span
+                    .style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::UNDERLINED)
+                {
+                    span.style = span
+                        .style
+                        .fg(colors().primary_text)
+                        .bg(colors().primary)
+                        .bold();
+                }
+                break;
+            }
         }
     }
 
@@ -495,7 +409,7 @@ mod tests {
                 .flat_map(|l| &l.spans)
                 .any(|span| span.content.contains("On call")
                     && span.style.add_modifier.contains(Modifier::BOLD)
-                    && span.style.fg == Some(ACCENT))
+                    && span.style.fg == Some(colors().primary))
         );
         assert!(
             lines
@@ -524,20 +438,70 @@ mod tests {
     }
 
     #[test]
+    fn lists_keep_structural_margins_across_wraps_and_leave_literals_intact() {
+        let source = "- west platform at dusk\n  * north\n  + [x] done\n  - [ ] later\n\n\
+                      8. first\n9. second\n\n> quote wraps here\n\n\
+                      \u{60}- inline\u{60}\n\n\\- literal\n\n~~~text\n- sample\n~~~\n\n\
+                      车 [Map](https://example.test)";
+        let doc = Arc::new(Document::file("route.md", source.as_bytes()));
+        let page = Page::layout(doc, 15, false);
+        let mut lines = page.visible(0, 64);
+        let plain = lines
+            .iter()
+            .map(|l| l.to_string().trim_end().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for part in [
+            "• west platform\n  at dusk",
+            "  • north",
+            "  ☑ done",
+            "  ☐ later",
+            "8. first\n9. second",
+            "│ quote wraps\n│ here",
+            "- inline",
+            "- literal",
+            "│ - sample",
+        ] {
+            assert!(plain.contains(part), "missing {part:?} in {plain:?}");
+        }
+        assert!(lines.iter().all(|l| l.width() <= 15));
+        let link = lines
+            .iter_mut()
+            .find(|l| l.to_string().contains("Map"))
+            .unwrap();
+        Page::hover(link, 3);
+        assert!(
+            link.spans
+                .iter()
+                .any(|s| s.content == "Map" && s.style.bg == Some(colors().primary))
+        );
+        assert!(
+            !page
+                .visible(0, 64)
+                .iter()
+                .flat_map(|l| &l.spans)
+                .any(|s| s.style.bg == Some(colors().primary))
+        );
+    }
+
+    #[test]
     fn styled_wrap_keeps_words_and_code_gutters_together() {
         let lines = flow(vec![Line::from("left side window")], 11);
         assert_eq!(lines[0].to_string().trim_end(), "left side");
         assert_eq!(lines[1].to_string(), "window");
         let lines = flow(
             vec![Line::from(vec![
-                "3 │ ".fg(MUTED),
-                "abcde你好世界".fg(ACCENT),
+                "3 │ ".fg(colors().muted),
+                "abcde你好世界".fg(colors().primary),
             ])],
             11,
         );
         assert!(lines.iter().all(|l| l.width() <= 11));
         assert!(lines[1].to_string().starts_with("  │ "));
-        assert_eq!(lines[1].spans.last().unwrap().style.fg, Some(ACCENT));
+        assert_eq!(
+            lines[1].spans.last().unwrap().style.fg,
+            Some(colors().primary)
+        );
     }
 
     #[test]
@@ -560,8 +524,5 @@ mod tests {
             Page::layout(Arc::new(deep), 18, false),
             Page::Plain(..)
         ));
-        assert!(
-            Page::layout(Arc::new(Document::message("a\n".repeat(5000))), 26, false).len() > 5000
-        );
     }
 }

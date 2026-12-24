@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 chat-client.workspace = true
 chat-protocol.workspace = true
 clap.workspace = true

@@ -81,7 +81,7 @@ def existing_accounts(work, env, old, server, chat):
         assert current("devices") == devices
         assert current("history", room, "--offline") == log
         with contextlib.closing(Terminal(current, env=dict(env, CHAT_IMAGES="blocks"))) as term:
-            term.click("station-platform")
+            term.preview("station-platform")
             term.until("PNG 640×400 · Unicode blocks")
             term.quit()
         current("send", room, "Same device")

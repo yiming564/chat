@@ -233,6 +233,10 @@ impl Client {
         Ok(line)
     }
 
+    pub fn last_position(&self, room: Id) -> Option<u64> {
+        self.state.index.get(&room)?.last().map(|e| e.0)
+    }
+
     pub fn history_len(&self, room: Id) -> usize {
         self.state.index.get(&room).map_or(0, Vec::len)
     }

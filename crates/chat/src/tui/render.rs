@@ -1,33 +1,60 @@
-use super::{Connection, Ui, controls::Action, session::Message};
-use crate::i18n::tr;
+use super::{
+    Connection, Ui, colors,
+    commands::Choice,
+    controls::{Action, Controls},
+    session::Message,
+};
+use crate::i18n::{tr, trf};
 use ratatui::{
     Frame,
     layout::{
         Constraint::{Length, Min},
         Layout, Margin, Rect, Size,
     },
-    style::{Color, Style, Stylize},
+    style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) const BG: Color = Color::Rgb(15, 22, 35);
-pub(super) const SURFACE: Color = Color::Rgb(23, 33, 49);
-pub(super) const ACTIVE: Color = Color::Rgb(29, 61, 76);
-pub(super) const TEXT: Color = Color::Rgb(226, 235, 245);
-pub(super) const MUTED: Color = Color::Rgb(148, 168, 194);
-pub(super) const ACCENT: Color = Color::Rgb(103, 236, 207);
-pub(super) const VIOLET: Color = Color::Rgb(190, 177, 255);
-pub(super) const AMBER: Color = Color::Rgb(255, 204, 120);
-pub(super) const ERROR: Color = Color::Rgb(255, 145, 151);
-
 pub(super) fn panel(title: &str) -> Block<'_> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACTIVE))
-        .title(Line::from(format!(" {title} ")).fg(ACCENT).bold())
+        .border_style(Style::new().fg(colors().border))
+        .title(Line::from(format!(" {title} ")).fg(colors().primary).bold())
+}
+
+pub(super) fn action_row<'a>(
+    frame: &'a mut Frame<'_>,
+    controls: &'a mut Controls,
+    area: Rect,
+) -> impl FnMut(&str, Action, bool) + 'a {
+    let mut x = area.x;
+    move |label, action, primary| {
+        let width = label.width() as u16 + 2;
+        if x.saturating_add(width) > area.right() {
+            return;
+        }
+        let rect = Rect::new(x, area.y, width, 1);
+        let c = colors();
+        let (fg, bg) = if primary {
+            (c.primary_text, c.primary)
+        } else {
+            (c.foreground, c.active)
+        };
+        let style = Paragraph::new(label).fg(fg).bg(bg).bold().centered();
+        frame.render_widget(
+            if controls.hot(rect) {
+                style.underlined()
+            } else {
+                style
+            },
+            rect,
+        );
+        controls.hit(rect, action);
+        x = rect.right() + 1;
+    }
 }
 
 pub(super) fn truncate(text: &str, width: usize) -> String {
@@ -52,9 +79,9 @@ pub(super) fn truncate(text: &str, width: usize) -> String {
 
 fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let (label, color) = match ui.socket {
-        Connection::Connecting => (tr("connecting", "连接中"), MUTED),
-        Connection::Online => (tr("live", "在线"), ACCENT),
-        Connection::Offline => (tr("reconnecting", "重新连接"), AMBER),
+        Connection::Connecting => (tr("connecting", "连接中"), colors().muted),
+        Connection::Online => (tr("live", "在线"), colors().success),
+        Connection::Offline => (tr("reconnecting", "重新连接"), colors().warning),
     };
     let busy = if ui.view.pending {
         tr("queued", "排队中")
@@ -79,12 +106,25 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     );
     ui.controls.hit(rect, Action::Lock);
     let title = Line::from(vec![
-        Span::styled(brand, Style::new().bg(ACCENT).fg(BG).bold()),
-        account.fg(TEXT).bold(),
+        Span::styled(
+            brand,
+            Style::new()
+                .bg(colors().primary)
+                .fg(colors().primary_text)
+                .bold(),
+        ),
+        account
+            .fg(colors().foreground)
+            .bg(if ui.controls.hot(rect) {
+                colors().hover
+            } else {
+                colors().surface
+            })
+            .bold(),
         " ".repeat(fill).into(),
         tail.fg(color),
     ]);
-    f.render_widget(Paragraph::new(title).bg(SURFACE), area);
+    f.render_widget(Paragraph::new(title).bg(colors().surface), area);
 }
 
 fn state_label(value: &str) -> &str {
@@ -104,17 +144,28 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     f.render_widget(boxes, area);
     ui.controls.sidebar = Some(area);
     let grip = Rect::new(area.right() - 1, area.y + area.height / 2, 1, 1);
-    let dragging = ui.controls.dragging.is_some();
+    let dragging = ui.controls.dragging.is_some()
+        || ui
+            .controls
+            .hot(Rect::new(area.right() - 1, area.y, 2, area.height));
     f.render_widget(
         Paragraph::new("↔")
-            .fg(if dragging { BG } else { ACCENT })
-            .bg(if dragging { ACCENT } else { BG }),
+            .fg(if dragging {
+                colors().background
+            } else {
+                colors().primary
+            })
+            .bg(if dragging {
+                colors().primary
+            } else {
+                colors().background
+            }),
         grip,
     );
     inner.height = inner.height.saturating_sub(1);
     let middle = inner.width / 2;
     for (x, w, title, command) in [
-        (inner.x, middle, tr("+ DM", "+ 私聊"), "/dm "),
+        (inner.x, middle, tr("+ DM", "+ 私聊"), "/dm @"),
         (
             inner.x + middle,
             inner.width - middle,
@@ -124,7 +175,14 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     ] {
         let rect = Rect::new(x, inner.bottom(), w, 1);
         f.render_widget(
-            Paragraph::new(title).fg(ACCENT).bg(SURFACE).centered(),
+            Paragraph::new(title)
+                .fg(colors().primary)
+                .bg(if ui.controls.hot(rect) {
+                    colors().hover
+                } else {
+                    colors().surface
+                })
+                .centered(),
             rect,
         );
         ui.controls.hit(rect, Action::Command(command));
@@ -134,10 +192,10 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         let lines = vec![
             Line::raw(""),
             Line::raw(tr("  No rooms yet", "  暂无房间")),
-            Line::raw("  /dm USER"),
+            Line::raw("  /dm @USER"),
             Line::raw("  /group NAME"),
         ];
-        f.render_widget(Paragraph::new(lines).fg(MUTED), inner);
+        f.render_widget(Paragraph::new(lines).fg(colors().muted), inner);
         return;
     }
     let selected = cards
@@ -148,51 +206,61 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let start = selected
         .saturating_sub(capacity / 2)
         .min(cards.len().saturating_sub(capacity));
-    let mut lines = vec![];
+    let c = colors();
     for (pos, card) in cards.iter().enumerate().skip(start).take(capacity) {
-        ui.controls.hit(
-            Rect::new(inner.x, inner.y + 2 * (pos - start) as u16, inner.width, 2),
-            Action::Room(card.id),
-        );
+        let rect = Rect::new(inner.x, inner.y + 2 * (pos - start) as u16, inner.width, 2);
+        ui.controls.hit(rect, Action::Room(card.id));
         let active = pos == selected;
-        let fg = if active { ACCENT } else { TEXT };
-        let bg = if active { ACTIVE } else { BG };
+        let bg = if ui.controls.hot(rect) {
+            c.hover
+        } else if active {
+            c.active
+        } else {
+            c.background
+        };
+        let fg = if active { c.primary } else { c.foreground };
         let marker = if active { "▌ " } else { "  " };
         let count = if card.unread > 0 {
             format!(" {} ", card.unread)
         } else {
             String::new()
         };
-        let size = usize::from(inner.width).saturating_sub(3 + count.width());
-        let title = truncate(&card.title, size);
-        let padding = " ".repeat(size.saturating_sub(title.width()));
-        let title = Line::from(vec![
+        let size = usize::from(rect.width).saturating_sub(marker.width() + count.width());
+        let mut line = Line::from(marker.fg(fg));
+        if let Some((name, handle)) = card.direct.then(|| card.title.rsplit_once(" @")).flatten() {
+            line.extend(identity(name, &format!("@{handle}"), size, fg));
+        } else {
+            line.push_span(truncate(&card.title, size).fg(fg).bold());
+        }
+        if !count.is_empty() {
+            line.push_span(
+                " ".repeat((rect.width as usize).saturating_sub(line.width() + count.width())),
+            );
+            line.push_span(count.fg(c.primary_text).bg(c.warning).bold());
+        }
+        let summary = truncate(&card.summary, usize::from(rect.width).saturating_sub(3));
+        let summary = Line::from(vec![
             marker.fg(fg),
-            title.fg(fg).bold(),
-            padding.into(),
-            count.fg(BG).bg(AMBER).bold(),
-        ])
-        .bg(bg);
-        let kind = if card.direct {
-            tr("private", "私聊")
-        } else {
-            tr("group", "群组")
-        };
-        let state = if card.state == "active" {
-            String::new()
-        } else {
-            format!(" · {}", state_label(card.state))
-        };
-        let pad = usize::from(inner.width).saturating_sub(3 + kind.width() + state.width());
-        let sub = Line::from(vec![
-            format!("  {kind}").fg(MUTED),
-            state.fg(AMBER),
-            " ".repeat(pad).into(),
-        ])
-        .bg(bg);
-        lines.extend([title, sub]);
+            summary.fg(if card.state == "request" {
+                c.warning
+            } else {
+                c.muted
+            }),
+        ]);
+        f.render_widget(Paragraph::new(vec![line, summary]).bg(bg), rect);
     }
-    f.render_widget(Paragraph::new(lines), inner);
+}
+
+pub(super) fn identity(
+    display: &str,
+    handle: &str,
+    width: usize,
+    fg: ratatui::style::Color,
+) -> Vec<Span<'static>> {
+    let room = width.saturating_sub(1);
+    let name = truncate(display, room.saturating_sub(handle.width().min(room / 2)));
+    let handle = truncate(handle, room.saturating_sub(name.width()));
+    vec![name.fg(fg).bold(), " ".into(), handle.fg(colors().muted)]
 }
 
 impl Message {
@@ -202,7 +270,7 @@ impl Message {
         super::document::wrap(&self.text, &mut self.breaks, width);
     }
 
-    fn row(&self, n: usize) -> &str {
+    pub(super) fn row(&self, n: usize) -> &str {
         super::document::row(&self.text, &self.breaks, n)
     }
 }
@@ -215,7 +283,7 @@ fn empty(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
                 "Start a conversation or press F1 for help.",
                 "开始聊天，按 F1 查看帮助。",
             ),
-            vec!["/dm ", "/group "],
+            vec!["/dm @", "/group "],
         ),
         Some(card) if card.state == "request" && card.direct => (
             tr("Private request", "私聊请求"),
@@ -246,10 +314,10 @@ fn empty(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         Some(card) if !card.direct => (
             tr("No messages yet", "暂无消息"),
             tr(
-                "Invite someone with /invite USER",
-                "用 /invite USER 邀请成员",
+                "Invite someone with /invite @USER",
+                "用 /invite @USER 邀请成员",
             ),
-            vec!["/invite "],
+            vec!["/invite @"],
         ),
         _ => (
             tr("No messages yet", "暂无消息"),
@@ -259,8 +327,11 @@ fn empty(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     };
     let y = area.y + area.height.saturating_sub(4) / 2;
     let row = |offset| Rect::new(area.x, y + offset, area.width, 1);
-    f.render_widget(Paragraph::new(title).fg(ACCENT).bold().centered(), row(0));
-    f.render_widget(Paragraph::new(note).fg(MUTED).centered(), row(1));
+    f.render_widget(
+        Paragraph::new(title).fg(colors().primary).bold().centered(),
+        row(0),
+    );
+    f.render_widget(Paragraph::new(note).fg(colors().muted).centered(), row(1));
     if !actions.is_empty() {
         let w = actions
             .iter()
@@ -276,7 +347,17 @@ fn empty(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
                 label.width() as u16 + 2,
                 1,
             );
-            f.render_widget(Paragraph::new(label).centered().bg(ACTIVE).fg(ACCENT), rect);
+            f.render_widget(
+                Paragraph::new(label)
+                    .centered()
+                    .bg(if ui.controls.hot(rect) {
+                        colors().hover
+                    } else {
+                        colors().active
+                    })
+                    .fg(colors().primary),
+                rect,
+            );
             ui.controls.hit(rect, Action::Command(action));
             x = rect.right() + 1;
         }
@@ -290,18 +371,62 @@ enum Segment {
     Gap,
     Day,
     Sender,
+    Quote,
     Text,
     Preview,
 }
 
-fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
+fn message_line(m: &Message, n: usize, selected: Option<std::ops::Range<usize>>) -> Line<'_> {
+    let c = colors();
+    let mut start = m.breaks[n] as usize;
+    let end = start + m.row(n).len();
+    let mut line = Line::default();
+    let mut mentions = &m.mentions[m.mentions.partition_point(|a| a.handle.end <= start)..];
+    while start < end {
+        let mut next = end;
+        let mut style = if m.recalled {
+            Style::new().fg(c.muted).italic()
+        } else if m.original.is_some() {
+            Style::new().fg(c.warning)
+        } else {
+            Style::new().fg(c.foreground)
+        };
+        if let Some(link) = mentions.first() {
+            if start < link.display.start {
+                next = next.min(link.display.start);
+            } else if start < link.display.end {
+                style = style.fg(c.primary).bold();
+                next = next.min(link.display.end);
+            } else {
+                style = style.fg(c.muted);
+                next = next.min(link.handle.end);
+            }
+        }
+        if let Some(sel) = &selected {
+            if sel.contains(&start) {
+                style = style.bg(c.selection).fg(c.foreground);
+                next = next.min(sel.end);
+            } else if start < sel.start {
+                next = next.min(sel.start);
+            }
+        }
+        line.push_span(Span::styled(&m.text[start..next], style));
+        start = next;
+        if mentions.first().is_some_and(|a| start >= a.handle.end) {
+            mentions = &mentions[1..];
+        }
+    }
+    line
+}
+
+fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
     let card = ui.view.selected();
     let label = card.map_or(tr("Messages", "消息"), |c| c.title.as_str());
     let title = truncate(label, usize::from(area.width).saturating_sub(6));
     let mut frame = panel(&title);
     if let Some(card) = card {
         let state = format!(" {} · {} ", state_label(card.state), card.detail);
-        frame = frame.title_bottom(Line::from(state).fg(MUTED).right_aligned());
+        frame = frame.title_bottom(Line::from(state).fg(colors().muted).right_aligned());
         ui.controls.hit(
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
             Action::Command("/members"),
@@ -310,6 +435,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let inner = frame.inner(area).inner(Margin::new(1, 0));
     f.render_widget(frame, area);
     ui.height = inner.height as usize;
+    ui.controls.timeline = Some(inner);
     if ui.view.messages.is_empty() {
         ui.max_scroll = 0;
         ui.scroll = 0;
@@ -343,6 +469,9 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         if changed || day {
             add(Segment::Sender, 1);
         }
+        if m.quote.is_some() {
+            add(Segment::Quote, 1);
+        }
         add(Segment::Text, m.breaks.len());
         if let Some(p) = ui.graphics.get(m.position) {
             add(Segment::Preview, p.size().height as usize);
@@ -352,10 +481,18 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     ui.wrap_width = width;
     ui.max_scroll = length.saturating_sub(ui.height);
     ui.scroll = ui.scroll.min(ui.max_scroll);
+    if let Some(pos) = ui.controls.reveal.take()
+        && let Some((line, ..)) = pieces
+            .iter()
+            .find(|(_, i, k, _)| ui.view.messages[*i].position == pos && matches!(k, Segment::Text))
+    {
+        let start = ui.max_scroll - ui.scroll;
+        let top = (*line).min(start).max((line + 1).saturating_sub(ui.height));
+        ui.scroll = ui.max_scroll.saturating_sub(top);
+    }
     let start = ui.max_scroll - ui.scroll;
     let end = start + ui.height;
     let gap = ui.height.saturating_sub(length) as u16;
-    let overlays = ui.panel.is_some() || !ui.suggestions().is_empty();
     let mut at_top = true;
     for (offset, index, kind, count) in pieces {
         if offset >= end {
@@ -365,7 +502,11 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             continue;
         }
         let m = &ui.view.messages[index];
-        let fg = if m.mine { ACCENT } else { VIOLET };
+        let fg = if m.mine {
+            colors().primary
+        } else {
+            colors().secondary
+        };
         let begin = start.saturating_sub(offset);
         let stop = count.min(end - offset);
         let row = |n| {
@@ -379,18 +520,25 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         let mut hit = row(begin);
         hit.height = (stop - begin) as u16;
         if !matches!(kind, Segment::Gap | Segment::Day) {
-            ui.controls.hit(hit, Action::Details(m.position));
+            if !matches!(kind, Segment::Text) {
+                ui.controls.hit(hit, Action::Message(m.position, None));
+            }
+            if ui.selection.full(m) {
+                f.render_widget(Block::new().bg(colors().selection), hit);
+            } else if ui.controls.hot(hit) && !overlays {
+                f.render_widget(Block::new().bg(colors().hover), hit);
+            }
         }
-        let author = || Paragraph::new(m.heading.as_str()).fg(fg).bold();
-        if at_top && matches!(kind, Segment::Text | Segment::Preview) {
+        let author = || Line::from(identity(&m.heading, &m.handle, usize::from(hit.width), fg));
+        if at_top && matches!(kind, Segment::Text | Segment::Preview | Segment::Quote) {
             // A scrolled group can begin above the viewport. Keep the sender on
             // the top border so every visible row still has its own content.
             let avail = area.width.saturating_sub(title.width() as u16 + 7);
             if avail >= 4 {
-                let tag = format!(" {} ", truncate(&m.heading, usize::from(avail - 2)));
+                let tag = Line::from(identity(&m.heading, &m.handle, usize::from(avail - 2), fg));
                 let w = tag.width() as u16;
                 f.render_widget(
-                    Paragraph::new(tag).fg(fg).bold(),
+                    Paragraph::new(tag),
                     Rect::new(area.right() - 1 - w, area.y, w, 1),
                 );
             }
@@ -399,25 +547,32 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             Segment::Gap => {}
             Segment::Day => {
                 let day = format!("── {} ──", m.when.day);
-                f.render_widget(Paragraph::new(day).fg(MUTED).centered(), hit);
+                f.render_widget(Paragraph::new(day).fg(colors().muted).centered(), hit);
             }
             Segment::Sender => f.render_widget(author(), hit),
+            Segment::Quote => {
+                let excerpt = truncate(
+                    m.quote.as_deref().unwrap_or_default(),
+                    usize::from(width.saturating_sub(2)),
+                );
+                f.render_widget(
+                    Line::from(vec!["│ ".fg(colors().primary), excerpt.fg(colors().muted)]),
+                    hit,
+                );
+            }
             Segment::Text => {
                 for n in begin..stop {
                     let mut rect = row(n);
+                    ui.controls.hit(rect, Action::Message(m.position, Some(n)));
                     if n == 0 {
                         let clock = Rect::new(rect.right() - 5, rect.y, 5, 1);
-                        f.render_widget(Paragraph::new(m.when.short.as_str()).fg(MUTED), clock);
+                        f.render_widget(
+                            Paragraph::new(m.when.short.as_str()).fg(colors().muted),
+                            clock,
+                        );
                     }
                     rect.width = width;
-                    f.render_widget(
-                        Paragraph::new(m.row(n)).fg(if m.original.is_some() {
-                            AMBER
-                        } else {
-                            TEXT
-                        }),
-                        rect,
-                    );
+                    f.render_widget(message_line(m, n, ui.selection.range(m)), rect);
                 }
             }
             Segment::Preview => {
@@ -430,7 +585,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
                     f.render_widget(ratatui_image::Image::new(p), hit);
                 } else if !overlays {
                     f.render_widget(
-                        Paragraph::new(tr("Scroll for image", "滚动查看图片")).fg(MUTED),
+                        Paragraph::new(tr("Scroll for image", "滚动查看图片")).fg(colors().muted),
                         hit,
                     );
                 }
@@ -447,7 +602,25 @@ fn compose(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     } else {
         tr("Message", "消息")
     };
-    let block = panel(title);
+    let reply = ui.reply_to.map(|n| {
+        let who = ui
+            .view
+            .messages
+            .iter()
+            .find(|m| m.position == n)
+            .map_or("", |m| m.handle.as_str());
+        truncate(
+            &trf!("Reply #{n} {who} · Esc ×", "回复 #{n} {who} · Esc ×"),
+            usize::from(area.width.saturating_sub(4)),
+        )
+    });
+    if reply.is_some() {
+        ui.controls.hit(
+            Rect::new(area.x, area.y, area.width, 1),
+            Action::CancelReply,
+        );
+    }
+    let block = panel(reply.as_deref().unwrap_or(title));
     let mut inner = block.inner(area).inner(Margin::new(1, 0));
     f.render_widget(block, area);
     let send = tr(" Send ", " 发送 ");
@@ -457,12 +630,25 @@ fn compose(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         tr(" + File ", " + 文件 ")
     };
     for (label, action, fg, bg) in [
-        (send, Action::Send, BG, ACCENT),
-        (attach, Action::Command("/file "), ACCENT, ACTIVE),
+        (send, Action::Send, colors().primary_text, colors().primary),
+        (
+            attach,
+            Action::Command("/file "),
+            colors().primary,
+            colors().active,
+        ),
     ] {
         let w = label.width() as u16;
         let rect = Rect::new(inner.right() - w, inner.y, w, 1);
-        f.render_widget(Paragraph::new(label).fg(fg).bg(bg).bold(), rect);
+        let button = Paragraph::new(label).fg(fg).bg(bg).bold();
+        f.render_widget(
+            if ui.controls.hot(rect) {
+                button.underlined()
+            } else {
+                button
+            },
+            rect,
+        );
         ui.controls.hit(rect, action);
         inner.width -= w + 1;
     }
@@ -473,18 +659,17 @@ fn compose(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             "Type a message, drop a file or use /help",
             "输入消息、拖放文件，或使用 /help",
         )
-        .fg(MUTED)
+        .fg(colors().muted)
     } else {
-        shown.fg(TEXT)
+        shown.fg(colors().foreground)
     };
     f.render_widget(Paragraph::new(line), inner);
-    if ui.panel.is_none() && inner.width > 0 {
+    if ui.menu.is_none() && ui.panel.is_none() && inner.width > 0 {
         f.set_cursor_position((inner.x + left, inner.y));
     }
 }
 
-fn suggestions(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
-    let choices = ui.suggestions();
+fn suggestions(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, choices: &[Choice]) {
     if choices.is_empty() {
         return;
     }
@@ -494,37 +679,58 @@ fn suggestions(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let h = capacity as u16 + 2;
     let rect = Rect::new(area.x, area.bottom() - h, area.width.min(82), h);
     f.render_widget(Clear, rect);
-    let block = panel(tr("Commands ↑↓ Tab", "命令 ↑↓ Tab")).bg(SURFACE);
+    let title = if matches!(choices.first(), Some(Choice::Person(_))) {
+        tr("People ↑↓ Tab", "用户 ↑↓ Tab")
+    } else {
+        tr("Commands ↑↓ Tab", "命令 ↑↓ Tab")
+    };
+    let block = panel(title).bg(colors().surface);
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let index = ui.controls.selection.min(choices.len() - 1);
     let start = index
         .saturating_sub(capacity / 2)
         .min(choices.len() - capacity);
-    for (i, c) in choices.iter().enumerate().skip(start).take(capacity) {
+    for (i, _) in choices.iter().enumerate().skip(start).take(capacity) {
         let rect = Rect::new(inner.x, inner.y + (i - start) as u16, inner.width, 1);
         let active = i == index;
-        let width = if inner.width > 58 {
-            28
+        let c = colors();
+        let bg = if ui.controls.hot(rect) {
+            c.hover
+        } else if active {
+            c.active
         } else {
-            (inner.width as usize / 2).clamp(9, 20)
+            c.surface
         };
-        let usage = truncate(&c.usage(), width - 2);
-        let pad = width - usage.width() - 1;
-        let line = Line::from(vec![
-            format!(" {usage}{}", " ".repeat(pad))
-                .fg(if active { ACCENT } else { TEXT })
-                .bold(),
-            truncate(c.description(), inner.width as usize - width).fg(if active {
-                TEXT
-            } else {
-                MUTED
-            }),
-        ]);
-        f.render_widget(
-            Paragraph::new(line).bg(if active { ACTIVE } else { SURFACE }),
-            rect,
-        );
+        let fg = if active { c.primary } else { c.foreground };
+        let w = usize::from(inner.width);
+        let line = match choices[i] {
+            Choice::Person(index) => {
+                let person = &ui.view.people[index];
+                let mut line = Line::from(" ");
+                line.extend(identity(
+                    &person.display,
+                    &format!("@{}", person.name),
+                    w.saturating_sub(2),
+                    fg,
+                ));
+                line
+            }
+            Choice::Command(cmd) => {
+                let width = if w > 58 { 24 } else { (w / 2).clamp(9, 20) };
+                let usage = truncate(&cmd.usage(), width - 2);
+                let pad = width.saturating_sub(usage.width() + 1);
+                Line::from(vec![
+                    format!(" {usage}{}", " ".repeat(pad)).fg(fg).bold(),
+                    truncate(cmd.description(), w.saturating_sub(width)).fg(if active {
+                        c.foreground
+                    } else {
+                        c.muted
+                    }),
+                ])
+            }
+        };
+        f.render_widget(Paragraph::new(line).bg(bg), rect);
         ui.controls.hit(rect, Action::Complete(i));
     }
 }
@@ -561,9 +767,11 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
         height,
     );
     f.render_widget(Clear, rect);
-    let block = panel(&p.title)
-        .bg(SURFACE)
-        .title_bottom(Line::from(" PgUp/PgDn · Esc ").fg(MUTED).right_aligned());
+    let block = panel(&p.title).bg(colors().surface).title_bottom(
+        Line::from(" PgUp/PgDn · Esc ")
+            .fg(colors().muted)
+            .right_aligned(),
+    );
     let mut inner = block.inner(rect).inner(Margin::new(1, 1));
     f.render_widget(block, rect);
     let y = inner.bottom() - 1;
@@ -576,25 +784,13 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
         .skip(ui.panel_offset)
         .take(inner.height as usize)
         .collect();
-    f.render_widget(Paragraph::new(visible).fg(TEXT), inner);
-    let mut x = inner.x;
-    let mut button = |label: &'static str, action, primary| {
-        let w = label.width() as u16 + 2;
-        if x + w > inner.right() {
-            return;
-        }
-        let rect = Rect::new(x, y, w, 1);
-        let fg = if primary { BG } else { TEXT };
-        let bg = if primary { ACCENT } else { ACTIVE };
-        f.render_widget(Paragraph::new(label).centered().fg(fg).bg(bg).bold(), rect);
-        ui.controls.hit(rect, action);
-        x = rect.right() + 1;
-    };
-    if ui.confirm {
+    f.render_widget(Paragraph::new(visible).fg(colors().foreground), inner);
+    let mut button = action_row(f, &mut ui.controls, Rect::new(inner.x, y, inner.width, 1));
+    if ui.confirm.is_some() {
         button(tr("Confirm", "确认"), Action::Confirm, true);
     }
     button(
-        if ui.confirm {
+        if ui.confirm.is_some() {
             tr("Cancel", "取消")
         } else {
             tr("Close", "关闭")
@@ -606,7 +802,7 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
 
 fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     let info = if let Some(error) = &ui.error {
-        format!(" ! {error}").fg(ERROR)
+        format!(" ! {error}").fg(colors().danger)
     } else if ui.controls.dragging.is_some()
         && let Some(rooms) = ui.controls.sidebar
     {
@@ -616,7 +812,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             rooms.width,
             tr("reset", "重置")
         )
-        .fg(ACCENT)
+        .fg(colors().primary)
     } else if let Some(p) = ui.transfer {
         let stage = match p.stage {
             "Uploading" => tr("Uploading", "上传中"),
@@ -633,62 +829,97 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             p.bytes.div_ceil(1024),
             p.total.div_ceil(1024)
         )
-        .fg(AMBER)
+        .fg(colors().warning)
     } else if let Some(note) = &ui.notice {
-        format!(" {note}").fg(ACCENT)
+        format!(" {note}").fg(colors().primary)
+    } else if let Some(m) = ui
+        .selection
+        .position()
+        .and_then(|n| ui.view.messages.iter().find(|m| m.position == n))
+    {
+        let stamp = if area.width < 37 {
+            m.when
+                .full
+                .split_once(' ')
+                .map_or(m.when.full.as_str(), |(_, time)| time)
+        } else {
+            &m.when.full
+        };
+        trf!(
+            " #{} · {} · Ctrl+C copy · Ctrl+R reply · F6 actions",
+            " #{} · {} · Ctrl+C 复制 · Ctrl+R 回复 · F6 操作",
+            m.position,
+            stamp
+        )
+        .fg(colors().primary)
     } else if ui.scroll > 0 || ui.view.focus.skip > 0 {
         tr(
             " History · PgDn for newer messages",
             " 历史消息 · PgDn 查看较新的消息",
         )
-        .fg(AMBER)
+        .fg(colors().warning)
     } else {
         let mut x = area.x;
         for (label, action) in [
             (tr(" F1 help ", " F1 帮助 "), Action::Help),
-            (tr(" Tab rooms ", " Tab 房间 "), Action::NextRoom),
+            (tr(" ↑↓ rooms ", " ↑↓ 房间 "), Action::NextRoom),
             (tr(" F2 accounts ", " F2 账号 "), Action::Lock),
-            (tr(" F3 details ", " F3 详情 "), Action::Latest),
+            (tr(" F3 preview ", " F3 预览 "), Action::Latest),
             (tr(" F4 images ", " F4 图片 "), Action::Images),
         ] {
             let w = label.width() as u16;
             if x + w <= area.right() {
+                let rect = Rect::new(x, area.y, w, 1);
+                let hot = ui.controls.hot(rect);
                 f.render_widget(
-                    Paragraph::new(label).fg(MUTED).bg(SURFACE),
-                    Rect::new(x, area.y, w, 1),
+                    Paragraph::new(label)
+                        .fg(if hot {
+                            colors().primary
+                        } else {
+                            colors().muted
+                        })
+                        .bg(if hot {
+                            colors().hover
+                        } else {
+                            colors().surface
+                        }),
+                    rect,
                 );
-                ui.controls.hit(Rect::new(x, area.y, w, 1), action);
+                ui.controls.hit(rect, action);
                 x += w;
             }
         }
         let remaining = Rect::new(x, area.y, area.right() - x, 1);
-        let label = tr(" PgUp history  Ctrl+C quit", " PgUp 历史  Ctrl+C 退出");
+        let label = tr(" PgUp history  Ctrl+D quit", " PgUp 历史  Ctrl+D 退出");
         f.render_widget(
             Paragraph::new(if remaining.width >= label.width() as u16 {
                 label
             } else {
                 ""
             })
-            .fg(MUTED)
-            .bg(SURFACE),
+            .fg(colors().muted)
+            .bg(colors().surface),
             remaining,
         );
         return;
     };
-    f.render_widget(Paragraph::new(info).bg(SURFACE), area);
+    f.render_widget(Paragraph::new(info).bg(colors().surface), area);
 }
 
 pub fn draw(f: &mut Frame<'_>, ui: &mut Ui) {
     ui.controls.begin();
     let area = f.area();
-    f.render_widget(Block::new().bg(BG).fg(TEXT), area);
+    f.render_widget(
+        Block::new().bg(colors().background).fg(colors().foreground),
+        area,
+    );
     if area.width < 28 || area.height < 10 {
         f.render_widget(
             Paragraph::new(tr(
-                "Resize to at least 28×10. Ctrl+C quits.",
-                "请将终端调整至 28×10 或更大。Ctrl+C 退出。",
+                "Resize to at least 28×10. Ctrl+D quits.",
+                "请将终端调整至 28×10 或更大。Ctrl+D 退出。",
             ))
-            .fg(AMBER)
+            .fg(colors().warning)
             .wrap(Wrap { trim: true }),
             area,
         );
@@ -710,11 +941,14 @@ pub fn draw(f: &mut Frame<'_>, ui: &mut Ui) {
         body
     };
     let [timeline_area, composer] = Layout::vertical([Min(5), Length(3)]).areas(chat);
-    timeline(f, timeline_area, ui);
+    let choices = ui.suggestions();
+    let overlays = ui.panel.is_some() || ui.menu.is_some() || !choices.is_empty();
+    timeline(f, timeline_area, ui, overlays);
     compose(f, composer, ui);
     footer(f, bottom, ui);
-    suggestions(f, timeline_area, ui);
+    suggestions(f, timeline_area, ui, &choices);
     dialog(f, ui);
+    ui.draw_menu(f);
 }
 
 #[cfg(test)]
@@ -725,6 +959,10 @@ mod tests {
     fn wrap_multibyte_messages_and_preserve_blank_lines() {
         let mut m = Message {
             heading: "a".into(),
+            handle: "@a".into(),
+            recalled: false,
+            mentions: vec![],
+            quote: None,
             position: 1,
             sender: chat_protocol::Id::new(),
             when: super::super::session::Timestamp::from_time(time::OffsetDateTime::UNIX_EPOCH),

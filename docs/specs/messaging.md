@@ -25,6 +25,9 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 - Open the TUI by default. Support registration, login, simultaneous accounts in separate processes, keyboard and mouse control, slash-command completion, file drops with confirmation, image previews, unread counts, group operations and identity verification. The CLI supports setup, revocation, recovery and scripted messaging. Both modes follow the terminal locale with English and Simplified Chinese.
 - Show the sender once per consecutive group of messages per day. Use a blank line between senders and a local time on each message. Show the full date, seconds and zone offset on demand.
 
+- Follow [ADR-0010](../adrs/0010-message-actions.md) for selection, attachment-only previews and encrypted replies and recalls. Accept recalls from the original account with no time limit. Preserve request privacy in two-row summaries. Show local mention matches as a display name and muted `@username`. Reserve Tab for completion in chat.
+- Support confirmed logout for one local profile, including from the account picker. Keep lock and remote device revocation separate. Read a configurable terminal palette with Dusk defaults.
+
 ## Private rooms
 
 An exact username opens a conversation request. The initiator can send encrypted messages immediately. The recipient sees the identity and a choice to accept or block. Do not display the text or its preview before acceptance. After acceptance deliver the waiting messages in order. Blocking prevents the initiator from opening a replacement private room to contact the recipient.

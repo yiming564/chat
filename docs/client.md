@@ -36,6 +36,10 @@ The client takes the first non-empty value from `CHAT_LANG`, `LC_ALL`, `LC_MESSA
 
 Usernames are permanent, case-sensitive and 1–64 ASCII characters long. Start with a letter or digit and use only letters, digits, `.`, `_` and `-`. CLI usernames omit the `@` prefix. Public display names may repeat. They can contain Unicode and must fit in 256 UTF-8 bytes without control characters.
 
+**Lock** with F2 to keep the encrypted profile. **Log out** with `/logout` or `chat --account maya logout`, or choose **Log out** next to an account in the selector. Delete and right-click also open the confirmation. This removes that local profile, including unsent envelopes, history, device keys and local trust records. Quit an open session before removing it elsewhere. Shared settings, separately saved files and server history remain. Use `chat revoke` from a device you keep to remove a device from the account.
+
+**Upgrading from 0.2 or 0.3** builds the message index on first unlock. Allow time for a large history. Earlier binaries cannot reopen the updated local profile. No server migration is needed for this change.
+
 ## Work in the TUI
 
 Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The client fetches messages over HTTP after connecting and on notifications. While reconnecting it also checks for updates periodically.
@@ -45,7 +49,8 @@ Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The clien
 | Enter or **Send** | Send the draft or run a command |
 | Alt+Enter | Insert a line break when supported by the terminal |
 | `/` followed by ↑ / ↓ and Tab | Filter, choose and complete commands. Clicking a suggestion completes it too. |
-| Tab / Shift+Tab or ↓ / ↑ | Change rooms and preserve drafts while the suggestion menu is closed |
+| `@`, ↑ / ↓, Tab or Shift+Tab | Find a known user, choose, insert, or move to the previous suggestion. Tab never changes rooms. |
+| Alt+↓ / Alt+↑ or ↓ / ↑ with no suggestions | Change rooms and preserve drafts and reply targets |
 | Sidebar or mouse wheel | Click to open a room. Scroll over the sidebar to switch rooms. Scroll elsewhere to read history or a panel. |
 | Drag the ↔ divider or press Alt+← / Alt+→ | Resize the sidebar for this session. Alt+0 restores automatic sizing. Below 72 columns, the sidebar hides until there is enough room again. |
 | PgUp / PgDn | Page through history or a panel |
@@ -53,34 +58,49 @@ Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The clien
 | Ctrl+U | Clear the draft |
 | F1 or `/help` | Show commands |
 | F2, `/accounts` or the account name | Lock this account, discard unsent drafts and return to the selector |
-| F3, `/info [N]` or click a message | Open the [reader](#message-reader) with the exact local time, UTC offset and delivery position. Use ← / → for adjacent messages on the page. |
+| Click or Ctrl+↑ / Ctrl+↓ | Select a message. The status line shows its delivery position, seconds and time zone. |
+| Hold and drag or Shift+↑ / Shift+↓ | Select text across rows or extend by whole messages on the current page |
+| Ctrl+C, `/copy [N]` or **Copy** | Copy selected text or a numbered message. Ctrl+Y pastes the session copy. |
+| Right-click or F6 | Open actions for a message, including reply, copy, attachment actions and recall for your own messages |
+| Ctrl+R or `/reply N` | Quote the selected or numbered message in the next text or attachment |
+| Click a selected attachment again, F3 or `/info [N]` | Open the [reader](#message-reader). With no selection, F3 finds the most recent attachment on this page. |
 | F4 or `/images` | Switch to the next available image mode |
-| Esc | Dismiss suggestions or a panel, then clear a draft |
-| Ctrl+C or `/quit` | Quit and discard unsent drafts |
+| Esc | Close a popup, clear a selection, cancel a reply or clear the draft, in that order |
+| Ctrl+D, Ctrl+C with no selection or `/quit` | Quit and discard unsent drafts |
 
-Consecutive messages from the same account share one heading. A blank row separates senders. Each message has a muted 24-hour time on its first line. Local midnight starts a new date section. If the local offset cannot be determined, the client uses UTC.
+The room list pairs each title with its last visible message. A pending incoming request hides the excerpt. Consecutive messages from one account share one heading with the display name and a muted `@username`. A blank row separates senders. Each message has a muted 24-hour time on its first line. Local midnight starts a new date section. If the local offset cannot be determined, the client uses UTC.
 
-Type `/dm ren` to open a private room. Send a first message immediately. The recipient can use `/accept` to receive the waiting messages or `/block` to close the room permanently. A blocked pair cannot open a second private room. In any room start with `//` to send a literal leading slash.
+TUI commands that refer to accounts require `@username`. Login, registration and CLI arguments take the bare username. Type `@` in a message for room members. Matching and completion use local profiles. A known exact mention renders as **Ren** `@ren`. The encrypted text keeps its original spelling. Unknown names, email addresses and inline code stay literal.
+
+Copy writes the displayed text to a private session buffer. For selections up to 1 MiB, chat also sends [OSC 52](https://github.com/tmux/tmux/wiki/Clipboard) to the terminal. Your terminal or multiplexer can decline it. Copied text may remain in the system clipboard after logout.
+
+Use `/recall N` or **Recall** and confirm to hide your own message without a time limit. Replies use encrypted references. A recipient who cannot read the original sees a placeholder. Updated clients apply recalls during sync and history restoration. Saved copies, old clients, screenshots and encrypted archives can retain the original.
+
+Type `/dm @ren` to open a private room. Send a first message immediately. The recipient can use `/accept` to receive the waiting messages or `/block` to close the room permanently. A blocked pair cannot open a second private room. In any room start with `//` to send a literal leading slash.
 
 | Command | Effect |
 | --- | --- |
 | `/group Night train` | Create a group you own |
-| `/invite ren`, `/accept`, `/decline` | Invite someone or respond to an invitation |
+| `/invite @ren`, `/accept`, `/decline` | Invite someone or respond to an invitation |
 | `/members`, `/rename New name` | List current members and invitations or change the group title |
-| `/remove ren` | Remove a member or cancel an invitation |
-| `/transfer ren` | Give ownership to another member |
+| `/remove @ren` | Remove a member or cancel an invitation |
+| `/transfer @ren` | Give ownership to another member |
 | `/leave`, `/dissolve` | Leave a group or close it for everyone |
 | `/me`, `/profile Maya Chen` | Show your fingerprint or change your public name |
-| `/lookup ren`, `/verify ren FINGERPRINT` | Inspect a contact or verify the complete fingerprint |
+| `/lookup @ren`, `/verify @ren FINGERPRINT` | Inspect a contact or verify the complete fingerprint |
 | `/sync` | Retry the stored outgoing envelope and refresh history |
 
 Only the owner can invite, remove, rename, transfer or dissolve. The owner must transfer ownership before leaving. A group can have up to 2,000 accounts, including its owner. An outstanding invitation reserves a place. A new member cannot read earlier messages. A returning member keeps their old history and misses the time away.
+
+### Terminal colors
+
+The default palette is Dusk. Set `CHAT_THEME` to a file path or create `theme.conf` in the storage root. Restart `chat` to load changes. Each line sets one role, for example `primary = #95bfff`. Missing roles keep their defaults. Use `background`, `surface`, `foreground`, `muted`, `border`, `primary`, `primary_text`, `secondary`, `active`, `hover`, `selection`, `success`, `warning` or `danger`. Remove the file to restore Dusk.
 
 ## Files and pictures
 
 Drag a local file into the terminal. Check the room and file names, then click **Confirm** or press **Y**. Press **Esc** to cancel. Terminals typically paste a path or `file://` URI. If the terminal pastes ordinary keystrokes, press **Enter** to open confirmation. The path must exist on the machine running `chat`, including over SSH. You can also use **+ File**, `/file PATH`, `/image PATH` or `/binary PATH`. Quote paths containing spaces. A path pasted into an SSH session does not transfer the file. Run the native client where the file lives, or copy it to the remote host first. The client warns when it recognizes an unavailable path.
 
-The default file limit is 1 GiB. The client encrypts the file to a local temporary copy and uploads 2 MiB chunks. Leave space for that copy. A failed connection can resume from the last acknowledged chunk with `/sync`. Originals are downloaded only on request. Click an attachment and choose **Save as**, or run `/save N PATH`. Existing files are never overwritten. Use the delivery position shown after `#` or in the first column of `chat history`.
+The default file limit is 1 GiB. The client encrypts the file to a local temporary copy and uploads 2 MiB chunks. Leave space for that copy. A failed connection can resume from the last acknowledged chunk with `/sync`. Originals are downloaded only on request. Right-click an attachment and choose **Save as**, or run `/save N PATH`. Existing files are never overwritten. Use the delivery position shown after `#` or in the first column of `chat history`.
 
 The CLI uses a room UUID in `$room` and the selected position in `$position`.
 
@@ -96,12 +116,12 @@ chat download "$room" "$position" ./saved-picture
 
 ### Message reader
 
-Click a message, thumbnail or filename. **F3** opens the newest message on the page. Use **↑/↓**, **PgUp/PgDn**, **Home/End** or the wheel to read. Use **←/→** to switch between messages, **S** to start a save command and **Esc** to return to the room. Your draft stays in the editor when you close the reader.
+Select a thumbnail or filename and click the same attachment again. Plain chat text stays in the timeline. Use **↑/↓**, **PgUp/PgDn**, **Home/End** or the wheel to read. Use **←/→** to switch between attachments, **S** to start a save command and **Esc** to return to the room. Your draft stays in the editor when you close the reader.
 
 Opening an attachment requests the original from the relay, which can observe the request. The reader authenticates all chunks and the signed digest in memory before decoding. It skips downloads above 64 MiB and still offers **Save as**. Saving independently verifies the full stream. Opening a file can expose untrusted content to local decoders. No attachment launches an external viewer or fetches embedded links.
 
 - **Images** use the original pixels and file orientation. Resizing the terminal fits the whole image to the available area while preserving its aspect ratio. The reader shows the first frame of animated images. Press **F4** to change renderers.
-- **Source files and Markdown** support syntax highlighting, formatted headings, lists, quotations, links and tables. Press **R** to switch between formatted and source views.
+- **Source files and Markdown** support syntax highlighting, headings, nested bullets, numbered lists, tasks, quotations, links and tables. Hovering highlights a link without opening it. Press **R** to switch between formatted and source views.
 - **Text files** support UTF-8 and UTF-16 with a byte-order mark. The reader limits text files to the first 256 KiB and 4,096 lines. It flags partial previews. Text messages remain fully scrollable.
 - **Binary files** show a short hex dump of up to 512 bytes and the file size. PDFs and archives are not unpacked.
 
@@ -155,6 +175,8 @@ chat rooms
 chat history "$room" --limit 20
 chat history "$room" --offline --offset 20 --limit 20
 ```
+
+Use `chat send "$room" --reply-to "$position" "Thanks"` to reply. The same option works with `send-file` and `send-image`. Run `chat recall "$room" "$position"` to recall one of your messages. Use the position from your own history, since each account has its own numbering.
 
 `dm` and `group` print a room UUID. `send` prints a message UUID. `rooms` reports the room ID, state, unread count and title. `history` prints the account delivery position, sender and plaintext, in delivery order. Its default page is the latest 50 messages. Reading the latest page marks the room read. `--offline` only reads the local encrypted cache. Standard output may expose plaintext to shell logs.
 

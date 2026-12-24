@@ -29,7 +29,7 @@
 - **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available.
 - **Talk in rooms.** Accept or block private requests before reading them. Invite up to 2,000 accounts including the group owner. Every message shows its local time.
 - **Share files and pictures.** Drop a file, check the destination and confirm. Uploads use encrypted 2 MiB chunks. The default file limit is 1 GiB. The client detects Kitty, iTerm2 and Sixel for inline previews.
-- **Read attachments in place.** Click an image to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source.
+- **Read attachments in place.** Select an image and click it again to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source.
 - **Use multiple accounts and devices.** Open separate accounts in parallel. Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
 - **Work from scripts.** The same binary provides CLI commands for sending, saving files, managing devices and verifying fingerprints.
 
@@ -60,14 +60,14 @@ Run `./target/debug/chat` from the same checkout in each terminal. Choose **Regi
 | Terminal A | Terminal B |
 | --- | --- |
 | Register `maya@example.test` as `maya` | Register `ren@example.test` as `ren` |
-| Type `/dm ren` and send a message | Select the request and click `/accept` |
-| Drop a picture and confirm | Click the message and choose **Save as** |
+| Type `/dm @ren` and send a message | Select the request and click `/accept` |
+| Drop a picture and confirm | Right-click the attachment and choose **Save as** |
 
-Type `/` to see commands and **Tab** to complete one. Press **F1** for help, **F2** to lock, **F3** for the reader or **F4** to switch graphics modes. Drag the room divider to resize the sidebar. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
+Type `/` for commands or `@` for people. **Tab** completes a suggestion. Drag to select text and **Ctrl+C** to copy. Right-click for replies and recalls. Press **F1** for help, **F2** to lock, **F3** for the reader or **F4** to switch graphics modes. Drag the room divider to resize the sidebar. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
 
 ### 3. Stop the demo
 
-Press **Ctrl+C** in both clients and the test inbox. Run `docker compose down` to stop the services. Keep `.env` and the PostgreSQL volume if you want to keep the accounts. The exported demo settings apply to the current shell only.
+Press **Ctrl+D** in each client and **Ctrl+C** in the test inbox. Run `docker compose down` to stop the services. Keep `.env` and the PostgreSQL volume if you want to keep the accounts. The exported demo settings apply to the current shell only.
 
 ## How messages travel
 

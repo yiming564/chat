@@ -8,7 +8,7 @@ use zeroize::Zeroize;
 #[derive(Default)]
 pub(super) struct Editor {
     pub text: String,
-    cursor: usize,
+    pub(super) cursor: usize,
 }
 
 impl Drop for Editor {
@@ -45,6 +45,15 @@ impl Editor {
                 .unwrap_or(self.text.len());
         }
         true
+    }
+
+    pub fn replace(&mut self, range: std::ops::Range<usize>, value: &str) -> bool {
+        if self.text.len() - range.len() + value.len() > MAX_TEXT {
+            return false;
+        }
+        self.cursor = range.start;
+        self.text.drain(range);
+        self.insert(value)
     }
 
     fn previous(&self) -> usize {

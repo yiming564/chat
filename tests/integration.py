@@ -177,6 +177,7 @@ def main():
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
+    parser.add_argument("--interactions", action="store_true", help="Only test terminal messages, gestures and previews")
     parser.add_argument("--server-only", action="store_true")
     parser.add_argument("--tls", action="store_true", help="Also run a local hybrid TLS reverse proxy")
     parser.add_argument("--nginx-image", help="Run the TLS checks with this NGINX image")
@@ -239,8 +240,9 @@ def main():
                 message_actions(work, env, args.bin_dir / "chat", url)
                 return
             from terminal import onboarding, interactions
-            if args.onboarding:
-                onboarding(work, env, args.bin_dir / "chat", url)
+            if args.onboarding or args.interactions:
+                scenario = onboarding if args.onboarding else interactions
+                scenario(work, env, args.bin_dir / "chat", url)
                 return
             from attachments import attachment_checks, large_transfer
             if args.large:
@@ -249,8 +251,8 @@ def main():
             if args.files:
                 attachment_checks(work, env, args.bin_dir / "chat", url)
                 return
-            server_checks(env, server, url)
             if not args.terminal_only:
+                server_checks(env, server, url)
                 from registration import check_registration
                 check_registration(work, env, server, args.bin_dir / "chat", url)
             if not args.server_only:

@@ -1,3 +1,4 @@
+use super::selection::Operation;
 use super::{
     Editor, Focus, KeyCode, KeyEvent, KeyEventKind, Mod, Panel, Task, Ui, commands, files::Upload,
 };
@@ -6,10 +7,19 @@ use chat_protocol::Id;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
+pub enum Confirm {
+    Room,
+    Recall(u64),
+    Logout,
+    Upload(Upload),
+}
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Room(Id),
-    Details(u64),
+    Message(u64, Option<usize>),
+    Menu(super::selection::Operation),
+    CancelReply,
     Latest,
     Images,
     Complete(usize),
@@ -31,18 +41,21 @@ pub enum Action {
 pub struct Controls {
     pub hits: Vec<(Rect, Action)>,
     pub sidebar: Option<Rect>,
+    pub timeline: Option<Rect>,
+    pub reveal: Option<u64>,
     preferred_width: Option<u16>,
     max_width: u16,
     pub dragging: Option<u16>,
     pub selection: usize,
     pub dismissed: bool,
-    pub upload: Option<Upload>,
+    pub hover: Option<(u16, u16)>,
 }
 
 impl Controls {
     pub fn begin(&mut self) {
         self.hits.clear();
         self.sidebar = None;
+        self.timeline = None;
     }
 
     // Remember the user's width for this session. A smaller viewport may
@@ -93,6 +106,18 @@ impl Controls {
         false
     }
 
+    pub(super) fn hit_at(&self, mouse: MouseEvent) -> Option<(Rect, Action)> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains((mouse.column, mouse.row).into()))
+            .copied()
+    }
+
+    pub fn hot(&self, rect: Rect) -> bool {
+        self.hover.is_some_and(|p| rect.contains(p.into()))
+    }
+
     pub fn hit(&mut self, rect: Rect, action: Action) {
         self.hits.push((rect, action));
     }
@@ -104,68 +129,109 @@ impl Controls {
 }
 
 impl Ui {
-    pub fn suggestions(&self) -> Vec<&'static commands::Command> {
-        if self.controls.dismissed || self.panel.is_some() || self.reader.is_some() {
+    pub fn suggestions(&self) -> Vec<commands::Choice> {
+        if self.controls.dismissed
+            || self.menu.is_some()
+            || self.panel.is_some()
+            || self.reader.is_some()
+        {
             return vec![];
         }
-        commands::matches(&self.editor.text)
+        commands::choices(&self.editor, &self.view.people)
     }
 
     fn complete(&mut self, index: usize) {
-        if let Some(c) = self.suggestions().get(index) {
-            self.editor = Editor::from(&c.completion());
-            self.controls.dismissed = true;
-            self.controls.selection = 0;
+        let choices = self.suggestions();
+        let Some(choice) = choices.get(index.min(choices.len().saturating_sub(1))) else {
+            return;
+        };
+        self.controls.reset();
+        match choice {
+            commands::Choice::Command(cmd) => {
+                self.editor = Editor::from(&cmd.completion());
+                self.controls.dismissed = !cmd.args.starts_with('@');
+            }
+            commands::Choice::Person(i) => {
+                let person = &self.view.people[*i];
+                let Some(range) = super::people::token(&self.editor.text, self.editor.cursor)
+                else {
+                    return;
+                };
+                let suffix = if self.editor.text[range.end..].is_empty() {
+                    " "
+                } else {
+                    ""
+                };
+                let value = format!("@{}{suffix}", person.name);
+                if !self.editor.replace(range, &value) {
+                    self.error = Some(tr("1 MiB text limit", "文本上限为 1 MiB").into());
+                }
+                self.controls.dismissed = true;
+            }
         }
     }
 
-    fn start_command(&mut self, command: &str) {
+    pub(super) fn start_command(&mut self, command: &str) {
         if !self.editor.text.is_empty() {
             self.notice =
                 Some(tr("Clear the draft with Esc first.", "请先按 Esc 清空草稿。").into());
             return;
         }
         self.editor = Editor::from(command);
-        self.controls.dismissed = true;
-        if !command.ends_with(' ') {
+        self.controls.reset();
+        self.controls.dismissed = !command.ends_with('@');
+        if !command.ends_with([' ', '@']) {
             self.submit(false);
         }
     }
 
-    fn show_details(&mut self, position: Option<u64>) {
-        let m = match position {
-            Some(n) => self.view.messages.iter().find(|m| m.position == n),
-            None => self.view.messages.last(),
-        };
-        let Some(m) = m else {
-            self.error = Some(tr("Choose a message on this page", "请选择当前页的消息").into());
+    pub(super) fn show_details(&mut self, position: Option<u64>) {
+        let picked = position.or_else(|| self.selection.position());
+        let found = self
+            .view
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| picked.is_none_or(|n| m.position == n))
+            .find_map(|m| m.original.as_ref().map(|f| (m, f)));
+        let Some((m, file)) = found else {
+            self.notice = Some(
+                tr(
+                    "Choose a file or image to preview",
+                    "请选择文件或图片进行预览",
+                )
+                .into(),
+            );
             return;
         };
-        self.reader = Some(super::reader::Reader::new(m));
+        self.reader = Some(super::reader::Reader::new(m, file));
+        self.selection.select(m);
         self.panel_offset = 0;
         self.controls.dragging = None;
     }
 
     fn adjacent(&mut self, next: bool) {
-        let Some(pos) = self.view.messages.iter().position(|m| {
-            self.reader
-                .as_ref()
-                .is_some_and(|r| r.position == m.position)
-        }) else {
+        let Some(current) = self.reader.as_ref().map(|r| r.position) else {
             return;
         };
+        let mut available = self
+            .view
+            .messages
+            .iter()
+            .filter(|m| m.original.is_some())
+            .map(|m| m.position);
         let pos = if next {
-            (pos + 1).min(self.view.messages.len() - 1)
+            available.find(|p| *p > current)
         } else {
-            pos.saturating_sub(1)
+            available.rev().find(|p| *p < current)
         };
-        self.show_details(Some(self.view.messages[pos].position));
+        if let Some(n) = pos {
+            self.show_details(Some(n));
+        }
     }
 
     fn save(&mut self) {
-        if let Some(reader) = &self.reader
-            && reader.can_save()
-        {
+        if let Some(reader) = &self.reader {
             let n = reader.position;
             self.close();
             self.start_command(&format!("/save {n} "));
@@ -179,7 +245,7 @@ impl Ui {
         }
     }
 
-    fn ready(&mut self) -> bool {
+    pub(super) fn ready(&mut self) -> bool {
         if self.next.is_some() || self.command_busy {
             self.notice = Some(
                 tr(
@@ -220,15 +286,14 @@ impl Ui {
             title: tr("Send attachment?", "确认发送附件？").into(),
             lines,
         });
-        self.confirm = true;
-        self.controls.upload = Some(upload);
+        self.confirm = Some(Confirm::Upload(upload));
         if from_editor {
             self.editor = Editor::default();
         }
     }
 
     pub fn paste(&mut self, raw: &str) {
-        if self.panel.is_some() || self.reader.is_some() {
+        if self.panel.is_some() || self.reader.is_some() || self.menu.is_some() {
             return;
         }
         self.error = None;
@@ -260,7 +325,12 @@ impl Ui {
         }
         if !confirmed {
             let choices = self.suggestions();
-            if !choices.is_empty() && !choices.iter().any(|c| c.name == text) {
+            if matches!(choices.first(), Some(commands::Choice::Command(_)))
+                && !choices.iter().any(|choice| {
+                    matches!(choice, commands::Choice::Command(cmd)
+                        if cmd.name == text && (cmd.args.is_empty() || cmd.args.starts_with('[')))
+                })
+            {
                 self.complete(self.controls.selection);
                 return false;
             }
@@ -296,13 +366,58 @@ impl Ui {
                     self.images();
                     return false;
                 }
+                "/logout" => {
+                    if self.ready() {
+                        self.editor = Editor::default();
+                        self.open(Panel {
+                            title: trf!("Log out {}?", "登出 {}？", self.view.name),
+                            lines: vec![
+                                super::auth::logout_warning().into(),
+                                String::new(),
+                                tr("Y to log out · Esc to cancel", "Y 登出 · Esc 取消").into(),
+                            ],
+                        });
+                        self.confirm = Some(Confirm::Logout);
+                    }
+                    return false;
+                }
                 "/accounts" | "/lock" => {
-                    self.lock = true;
+                    self.exit = super::Exit::Lock;
                     return true;
                 }
                 "/help" => {
                     self.open(Panel::help());
                     self.editor = Editor::default();
+                    return false;
+                }
+                "/copy" => {
+                    self.editor = Editor::default();
+                    if self.selection.position().is_some() {
+                        self.copy_selection()
+                    } else {
+                        self.notice = Some(tr("Select a message first", "请先选择消息").into())
+                    }
+                    return false;
+                }
+                _ if text.starts_with("/copy ")
+                    || text.starts_with("/reply ")
+                    || text.starts_with("/recall ") =>
+                {
+                    let (op, arg) = text.split_once(' ').unwrap();
+                    let Ok(n) = arg.trim().parse::<u64>() else {
+                        self.error = Some(tr("Use a message number", "请输入消息编号").into());
+                        return false;
+                    };
+                    let op = match op {
+                        "/reply" => Operation::Reply,
+                        "/copy" => Operation::Copy,
+                        _ => Operation::Recall,
+                    };
+                    if let Some(row) = self.view.messages.iter().find(|m| m.position == n) {
+                        self.selection.select(row);
+                    }
+                    self.editor = Editor::default();
+                    self.operate(n, op);
                     return false;
                 }
                 "/info" => {
@@ -339,7 +454,7 @@ impl Ui {
                             .into(),
                         ],
                     });
-                    self.confirm = true;
+                    self.confirm = Some(Confirm::Room);
                     return false;
                 }
                 _ => {}
@@ -356,23 +471,32 @@ impl Ui {
 
     fn close(&mut self) {
         self.panel = None;
-        self.confirm = false;
-        self.reader = None;
-        self.controls.upload = None;
+        self.confirm = None;
+        if self.reader.take().is_some() {
+            self.selection.clear();
+        }
         self.controls.dismissed = true;
     }
 
     fn accept(&mut self) -> bool {
-        if !self.confirm {
+        let Some(action) = self.confirm.take() else {
             return false;
-        }
-        let upload = self.controls.upload.take();
+        };
         self.close();
-        if let Some(upload) = upload {
-            self.schedule(self.view.focus, Task::Upload(upload));
-            false
-        } else {
-            self.submit(true)
+        match action {
+            Confirm::Upload(upload) => {
+                self.schedule(self.view.focus, Task::Upload(upload));
+                false
+            }
+            Confirm::Logout => {
+                self.exit = super::Exit::Logout;
+                true
+            }
+            Confirm::Recall(n) => {
+                self.schedule(self.view.focus, Task::Recall(n));
+                false
+            }
+            Confirm::Room => self.submit(true),
         }
     }
 
@@ -393,7 +517,7 @@ impl Ui {
             .saturating_sub(1)
             .max(1);
         match key {
-            KeyCode::Char('y' | 'Y') if self.confirm => return self.accept(),
+            KeyCode::Char('y' | 'Y') if self.confirm.is_some() => return self.accept(),
             KeyCode::Char('s' | 'S') => self.save(),
             KeyCode::Char('r' | 'R') => self.source(),
             KeyCode::F(4) if self.reader.is_some() => self.images(),
@@ -415,15 +539,29 @@ impl Ui {
         if key.kind == KeyEventKind::Release {
             return false;
         }
+        if key.modifiers.contains(Mod::CONTROL)
+            && key.code == KeyCode::Char('c')
+            && self.reader.is_none()
+            && self.panel.is_none()
+            && self.selection.position().is_some()
+        {
+            self.menu = None;
+            self.copy_selection();
+            return false;
+        }
         if matches!(key.code, KeyCode::Char('c' | 'd')) && key.modifiers.contains(Mod::CONTROL) {
             return true;
         }
         if key.code == KeyCode::F(2) {
-            self.lock = true;
+            self.exit = super::Exit::Lock;
             return true;
         }
         if self.panel.is_some() || self.reader.is_some() {
             return self.panel_key(key.code);
+        }
+        if self.menu.is_some() {
+            self.menu_key(key.code);
+            return false;
         }
         self.error = None;
         self.notice = None;
@@ -443,12 +581,62 @@ impl Ui {
             }
             return false;
         }
-        let n = self.suggestions().len();
+        self.controls.hover = None;
+        if key.modifiers.contains(Mod::CONTROL) {
+            match key.code {
+                KeyCode::Char('y') => {
+                    if !self.editor.insert(&self.clipboard) {
+                        self.error = Some(tr("Paste exceeds 1 MiB", "粘贴内容超过 1 MiB").into());
+                    }
+                    self.controls.reset();
+                    return false;
+                }
+                KeyCode::Char('r') if self.selection.position().is_some() => {
+                    self.operate(self.selection.position().unwrap(), Operation::Reply);
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if key.modifiers.intersects(Mod::CONTROL | Mod::SHIFT)
+            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+        {
+            self.move_selection(key.code == KeyCode::Up, key.modifiers.contains(Mod::SHIFT));
+            return false;
+        }
+        if key.modifiers.contains(Mod::ALT) && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+            self.switch(key.code == KeyCode::Up);
+            return false;
+        }
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) && self.controls.dismissed {
+            self.controls.reset();
+        }
+        let n = match key.code {
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Esc | KeyCode::Up | KeyCode::Down => {
+                self.suggestions().len()
+            }
+            _ => 0,
+        };
         match key.code {
             KeyCode::F(1) => self.open(Panel::help()),
             KeyCode::F(3) => self.show_details(None),
+            KeyCode::F(6) => {
+                if let Some(n) = self
+                    .selection
+                    .position()
+                    .or_else(|| self.view.messages.last().map(|m| m.position))
+                {
+                    let at = self
+                        .controls
+                        .timeline
+                        .map_or((1, 1), |a| (a.x, a.bottom().saturating_sub(6)));
+                    self.open_menu(n, at);
+                }
+            }
             KeyCode::F(4) => self.images(),
             KeyCode::Esc if n > 0 => self.controls.dismissed = true,
+            KeyCode::Esc if self.selection.position().is_some() => self.selection.clear(),
+            KeyCode::Esc if self.reply_to.is_some() => self.reply_to = None,
             KeyCode::Esc => {
                 self.editor = Editor::default();
                 self.controls.reset();
@@ -461,8 +649,16 @@ impl Ui {
                 self.controls.selection = (self.controls.selection + n - 1) % n
             }
             KeyCode::Down if n > 0 => self.controls.selection = (self.controls.selection + 1) % n,
-            KeyCode::Tab | KeyCode::Down => self.switch(false),
-            KeyCode::BackTab | KeyCode::Up => self.switch(true),
+            KeyCode::Tab
+                if self.editor.text.ends_with(' ')
+                    && commands::takes_user(self.editor.text.trim_end()) =>
+            {
+                self.editor.insert("@");
+                self.controls.reset();
+            }
+            KeyCode::Tab | KeyCode::BackTab => {}
+            KeyCode::Down => self.switch(false),
+            KeyCode::Up => self.switch(true),
             KeyCode::PageUp => self.page(true),
             KeyCode::PageDown => self.page(false),
             _ => {
@@ -476,6 +672,10 @@ impl Ui {
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        self.controls.hover = Some((mouse.column, mouse.row));
+        if self.timeline_mouse(mouse) {
+            return false;
+        }
         if self.controls.drag(mouse) {
             return false;
         }
@@ -524,18 +724,22 @@ impl Ui {
                         },
                         Task::Read,
                     ),
-                    Action::Details(pos) => self.show_details(Some(pos)),
+                    Action::Message(..) | Action::Menu(_) => {}
+                    Action::CancelReply => self.reply_to = None,
                     Action::Latest => self.show_details(None),
                     Action::Images => self.images(),
                     Action::Complete(index) => self.complete(index),
-                    Action::Editor => self
-                        .editor
-                        .move_to(rect.width, mouse.column - rect.x, false),
+                    Action::Editor => {
+                        self.selection.clear();
+                        self.controls.reset();
+                        self.editor
+                            .move_to(rect.width, mouse.column - rect.x, false);
+                    }
                     Action::Command(cmd) => self.start_command(cmd),
                     Action::Send => return self.submit(false),
                     Action::Help => self.open(Panel::help()),
                     Action::Lock => {
-                        self.lock = true;
+                        self.exit = super::Exit::Lock;
                         return true;
                     }
                     Action::Close => self.close(),

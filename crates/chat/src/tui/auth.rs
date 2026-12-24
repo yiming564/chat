@@ -1,8 +1,9 @@
 //! Terminal onboarding. The identity form is reachable only with a verified
 //! email ticket. Going back invalidates local tickets and clears secret fields.
+use super::colors;
 use super::{
     Editor, Event, EventStream, KeyCode, KeyEventKind, Mod, StreamExt,
-    render::{ACCENT, ACTIVE, AMBER, BG, ERROR, MUTED, SURFACE, TEXT, panel, truncate},
+    render::{panel, truncate},
 };
 use crate::{
     LOCAL_SERVER,
@@ -129,6 +130,9 @@ impl Screen {
 enum Action {
     Focus(usize),
     Open(usize),
+    Logout(usize),
+    Cancel,
+    Confirm,
     Go(Screen),
     Submit,
 }
@@ -142,6 +146,8 @@ struct Form {
     ticket: Option<RegistrationTicket>,
     issue: Option<String>,
     hits: Vec<(Rect, Action)>,
+    logout: Option<usize>,
+    hover: Option<(u16, u16)>,
 }
 
 impl Form {
@@ -156,6 +162,8 @@ impl Form {
             ticket: None,
             issue: None,
             hits: vec![],
+            logout: None,
+            hover: None,
         };
         form.entries
             .insert(Server, Editor::from(opts.server.unwrap_or(LOCAL_SERVER)));
@@ -183,6 +191,7 @@ impl Form {
 
     fn change(&mut self, screen: Screen) {
         self.screen = screen;
+        self.logout = None;
         self.issue = None;
         self.focus = match screen {
             Screen::Register | Screen::Login => 1,
@@ -205,6 +214,13 @@ impl Form {
         self.issue = None;
         match action {
             Action::Go(to) => self.change(to),
+            Action::Logout(i) if i < self.profiles.len() => {
+                self.focus = i;
+                self.logout = Some(i);
+            }
+            Action::Logout(_) => {}
+            Action::Cancel => self.logout = None,
+            Action::Confirm => return self.logout.is_some(),
             Action::Focus(i) => self.focus = i,
             Action::Open(i) => {
                 if let Some(p) = self.profiles.get(i).cloned() {
@@ -236,6 +252,32 @@ impl Form {
     }
 
     fn input(&mut self, event: Event) -> bool {
+        if let Event::Mouse(m) = event {
+            self.hover = Some((m.column, m.row));
+        } else if matches!(event, Event::Key(_)) {
+            self.hover = None;
+        }
+        if self.logout.is_some() {
+            return match event {
+                Event::Key(k) if k.kind != KeyEventKind::Release => match k.code {
+                    KeyCode::Char('y' | 'Y') => true,
+                    KeyCode::Esc | KeyCode::Char('n' | 'N') => self.action(Action::Cancel),
+                    _ => false,
+                },
+                Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(&(_, action)) = self
+                        .hits
+                        .iter()
+                        .find(|(rect, _)| rect.contains((m.column, m.row).into()))
+                    {
+                        self.action(action)
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            };
+        }
         let fields = self.screen.fields();
         let field = fields.get(self.focus).copied();
         match event {
@@ -247,6 +289,9 @@ impl Form {
                         _ => Screen::Login,
                     };
                     self.change(next);
+                }
+                KeyCode::Delete if self.screen == Screen::Accounts => {
+                    return self.action(Action::Logout(self.focus));
                 }
                 KeyCode::F(2) => self.change(self.screen.alternate().0),
                 KeyCode::F(3) if !self.profiles.is_empty() => self.change(Screen::Accounts),
@@ -292,6 +337,15 @@ impl Form {
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollDown => self.navigate(true),
                 MouseEventKind::ScrollUp => self.navigate(false),
+                MouseEventKind::Down(MouseButton::Right) if self.screen == Screen::Accounts => {
+                    if let Some(&(_, Action::Open(i))) = self
+                        .hits
+                        .iter()
+                        .find(|(r, _)| r.contains((mouse.column, mouse.row).into()))
+                    {
+                        return self.action(Action::Logout(i));
+                    }
+                }
                 MouseEventKind::Down(MouseButton::Left) => {
                     if let Some(&(rect, action)) = self
                         .hits
@@ -318,6 +372,15 @@ impl Form {
     }
 
     async fn advance(&mut self, config: &Launch<'_>) -> Result<Option<Client>> {
+        if let Some(i) = self.logout.take() {
+            self.profiles[i].logout(config.root)?;
+            self.profiles = profiles(config.root)?;
+            self.focus = i.min(self.profiles.len().saturating_sub(1));
+            if self.profiles.is_empty() {
+                self.change(Screen::Login);
+            }
+            return Ok(None);
+        }
         let server = self.value(Server);
         let transport = Transport::new(server, config.ca)?;
         match self.screen {
@@ -410,14 +473,17 @@ impl Form {
     fn draw(&mut self, f: &mut Frame<'_>, busy: bool) {
         self.hits.clear();
         let area = f.area();
-        f.render_widget(Block::new().bg(BG).fg(TEXT), area);
+        f.render_widget(
+            Block::new().bg(colors().background).fg(colors().foreground),
+            area,
+        );
         if area.width < 32 || area.height < 12 {
             f.render_widget(
                 Paragraph::new(tr(
                     "Resize to 32×12 or larger. Ctrl+C quits.",
                     "请将终端调整至 32×12 或更大。Ctrl+C 退出。",
                 ))
-                .fg(AMBER)
+                .fg(colors().warning)
                 .wrap(Wrap { trim: true }),
                 area,
             );
@@ -433,7 +499,59 @@ impl Form {
         let bounds = Rect::new((area.width - w) / 2, (area.height - h) / 2, w, h);
         let row = |n| Rect::new(bounds.x + 2, bounds.y + n, w - 4, 1);
         let title = format!("chat / {}", self.screen.title());
-        f.render_widget(panel(&title).bg(SURFACE), bounds);
+        f.render_widget(panel(&title).bg(colors().surface), bounds);
+        if let Some(i) = self.logout {
+            let p = &self.profiles[i];
+            let c = colors();
+            let title = tr("Log out locally?", "确认在本机登出？");
+            f.render_widget(panel(title).bg(c.surface), bounds);
+            f.render_widget(
+                Paragraph::new(truncate(&format!("@{}", p.username), (w - 4) as usize))
+                    .bold()
+                    .fg(c.primary),
+                row(1),
+            );
+            f.render_widget(
+                Paragraph::new(truncate(&p.server, (w - 4) as usize)).fg(c.muted),
+                row(2),
+            );
+            let mut warning = row(4);
+            warning.height = h - 7;
+            f.render_widget(
+                Paragraph::new(logout_warning())
+                    .wrap(Wrap { trim: true })
+                    .fg(c.foreground),
+                warning,
+            );
+            let mut x = bounds.x + 2;
+            for (label, action, background) in [
+                (tr("Y Log out", "Y 登出"), Action::Confirm, c.danger),
+                (tr("Esc Cancel", "Esc 取消"), Action::Cancel, c.active),
+            ] {
+                let rect = Rect::new(x, bounds.bottom() - 2, label.width() as u16 + 2, 1);
+                let fg = if matches!(action, Action::Confirm) {
+                    c.primary_text
+                } else {
+                    c.foreground
+                };
+                let style = Paragraph::new(label)
+                    .centered()
+                    .fg(fg)
+                    .bg(background)
+                    .bold();
+                f.render_widget(
+                    if self.hover.is_some_and(|p| rect.contains(p.into())) {
+                        style.underlined()
+                    } else {
+                        style
+                    },
+                    rect,
+                );
+                self.hits.push((rect, action));
+                x += rect.width + 1;
+            }
+            return;
+        }
         let note = match self.screen {
             Screen::Login => tr(
                 "Use your username and account password.",
@@ -441,8 +559,8 @@ impl Form {
             )
             .to_owned(),
             Screen::Accounts => tr(
-                "Each account has its own encrypted storage.",
-                "各账号的加密存储相互独立。",
+                "Enter to unlock · Delete or right-click to log out",
+                "Enter 解锁 · Delete 或右键登出本机账号",
             )
             .into(),
             Screen::Register => tr(
@@ -462,7 +580,7 @@ impl Form {
             .into(),
         };
         f.render_widget(
-            Paragraph::new(truncate(&note, (w - 4) as usize)).fg(MUTED),
+            Paragraph::new(truncate(&note, (w - 4) as usize)).fg(colors().muted),
             row(1),
         );
         let available = h - 8;
@@ -482,18 +600,41 @@ impl Form {
                 } else {
                     tr(" + Register", " + 注册新账号").into()
                 };
-                let style = if self.focus == i {
-                    (ACCENT, ACTIVE)
+                let style = if self.hover.is_some_and(|p| line.contains(p.into())) {
+                    (colors().foreground, colors().hover)
+                } else if self.focus == i {
+                    (colors().primary, colors().active)
                 } else {
-                    (TEXT, BG)
+                    (colors().foreground, colors().background)
+                };
+                let logout = tr(" Log out ", " 登出 ");
+                let width = if i < self.profiles.len() {
+                    logout.width() as u16
+                } else {
+                    0
                 };
                 f.render_widget(
-                    Paragraph::new(truncate(&text, line.width as usize))
+                    Paragraph::new(truncate(&text, line.width.saturating_sub(width) as usize))
                         .fg(style.0)
                         .bg(style.1),
                     line,
                 );
                 self.hits.push((line, Action::Open(i)));
+                if width > 0 {
+                    let rect = Rect::new(line.right() - width, line.y, width, 1);
+                    let hover = self.hover.is_some_and(|p| rect.contains(p.into()));
+                    f.render_widget(
+                        Paragraph::new(logout)
+                            .fg(if hover {
+                                colors().danger
+                            } else {
+                                colors().muted
+                            })
+                            .bg(style.1),
+                        rect,
+                    );
+                    self.hits.push((rect, Action::Logout(i)));
+                }
             }
         } else {
             let fields = self.screen.fields();
@@ -503,17 +644,31 @@ impl Form {
             for (i, &field) in fields.iter().enumerate().skip(first).take(limit) {
                 let top = 3 + (i - first) as u16 * step;
                 let active = i == self.focus;
-                let color = if active { ACCENT } else { MUTED };
+                let color = if active {
+                    colors().primary
+                } else {
+                    colors().muted
+                };
                 f.render_widget(Paragraph::new(field.label()).fg(color), row(top));
                 let line = row(top + 1);
-                f.render_widget(Block::new().bg(if active { ACTIVE } else { BG }), line);
+                let hovered = self.hover.is_some_and(|p| line.contains(p.into()));
+                f.render_widget(
+                    Block::new().bg(if active {
+                        colors().active
+                    } else if hovered {
+                        colors().hover
+                    } else {
+                        colors().background
+                    }),
+                    line,
+                );
                 let rect = line.inner(Margin::new(1, 0));
                 let entry = self.entries.entry(field).or_default();
                 let (visible, cursor) = entry.display(rect.width, field.secret());
                 let (value, fg) = if visible.is_empty() {
-                    (field.hint(), MUTED)
+                    (field.hint(), colors().muted)
                 } else {
-                    (visible.as_str(), TEXT)
+                    (visible.as_str(), colors().foreground)
                 };
                 f.render_widget(Paragraph::new(value).fg(fg), rect);
                 if active && !busy {
@@ -529,32 +684,50 @@ impl Form {
             let width = label.width() as u16 + 2;
             if x + width <= button_row.right() {
                 let area = Rect::new(x, button_row.y, width, 1);
-                f.render_widget(Paragraph::new(label).centered().fg(fg).bg(bg).bold(), area);
+                let style = Paragraph::new(label).centered().fg(fg).bg(bg).bold();
+                f.render_widget(
+                    if self.hover.is_some_and(|p| area.contains(p.into())) {
+                        style.underlined()
+                    } else {
+                        style
+                    },
+                    area,
+                );
                 self.hits.push((area, action));
                 x += width + 1;
             }
         };
-        button(self.screen.submit_label(), BG, ACCENT, Action::Submit);
-        button(alternate.1, TEXT, ACTIVE, Action::Go(alternate.0));
+        button(
+            self.screen.submit_label(),
+            colors().primary_text,
+            colors().primary,
+            Action::Submit,
+        );
+        button(
+            alternate.1,
+            colors().foreground,
+            colors().active,
+            Action::Go(alternate.0),
+        );
         if !self.profiles.is_empty() && self.screen != Screen::Accounts {
             button(
                 tr("Accounts", "账号列表"),
-                TEXT,
-                ACTIVE,
+                colors().foreground,
+                colors().active,
                 Action::Go(Screen::Accounts),
             );
         }
         let (line, fg) = if busy {
-            (tr("Please wait…", "请稍候…"), ACCENT)
+            (tr("Please wait…", "请稍候…"), colors().primary)
         } else if let Some(issue) = &self.issue {
-            (issue.as_str(), ERROR)
+            (issue.as_str(), colors().danger)
         } else {
             (
                 tr(
                     "Tab/↑↓ · Enter · F2 switch · Ctrl+C quit",
                     "Tab/↑↓ 切换输入框 · Enter 确认 · F2 切换 · Ctrl+C 退出",
                 ),
-                MUTED,
+                colors().muted,
             )
         };
         let mut bottom = row(h - 3);
@@ -564,6 +737,13 @@ impl Form {
             bottom,
         );
     }
+}
+
+pub(super) fn logout_warning() -> &'static str {
+    tr(
+        "Remove this local account, keys, history and pending sends. Other devices and the encrypted archive remain.",
+        "移除本机账号、密钥、历史和待发消息。其他设备和加密归档保留。",
+    )
 }
 
 fn quit(event: &Event) -> bool {

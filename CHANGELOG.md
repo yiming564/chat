@@ -7,10 +7,14 @@
 ### Added
 
 - Encrypted replies and sender-only recalls in private and group rooms. Recall hides delivered content in updated clients. Encrypted backups and downloaded copies remain.
+- Select messages with the mouse or keyboard, copy a range and open a context menu. Click a selected file or image to open its reader.
+- Dusk is the default terminal palette. Customize semantic colors in `theme.conf`. The sidebar shows the last visible message and highlights both rows.
 - Local logout removes one selected profile, including pending sends. Remote device revocation is a separate operation.
 
 ### Changed
 
+- TUI account arguments require `@username`. Tab completes commands and people. Mentions in messages show the display name and muted handle. CLI usernames are unchanged.
+- Markdown previews now use bullets, hanging indents, task markers, nested code highlighting and link hover. Plain chat messages stay in the timeline.
 - Existing profiles build a message index on first unlock. Older binaries cannot reopen upgraded local data. There is no server database migration.
 
 ## 0.3.1 - 2026-12-24

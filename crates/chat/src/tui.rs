@@ -5,10 +5,12 @@ mod document;
 mod editor;
 mod files;
 mod graphics;
+mod people;
 #[cfg(test)]
 mod preview;
 mod reader;
 mod render;
+mod selection;
 mod session;
 
 use crate::i18n::{error, tr};
@@ -35,6 +37,18 @@ use tokio::{
     time::{self, MissedTickBehavior},
 };
 
+static PALETTE: std::sync::OnceLock<crate::palette::Palette> = std::sync::OnceLock::new();
+
+fn colors() -> &'static crate::palette::Palette {
+    PALETTE.get_or_init(crate::palette::Palette::default)
+}
+
+enum Exit {
+    Quit,
+    Lock,
+    Logout,
+}
+
 enum Connection {
     Connecting,
     Online,
@@ -44,14 +58,19 @@ enum Connection {
 struct Ui {
     view: View,
     editor: Editor,
-    drafts: BTreeMap<Option<Id>, Editor>,
+    drafts: BTreeMap<Option<Id>, (Editor, Option<u64>)>,
+    reply_to: Option<u64>,
+    selection: selection::Selection,
+    menu: Option<selection::Menu>,
+    clipboard: zeroize::Zeroizing<String>,
+    copy_pending: bool,
     notice: Option<String>,
     error: Option<String>,
     socket: Connection,
     reader: Option<reader::Reader>,
     panel: Option<Panel>,
     panel_offset: usize,
-    confirm: bool,
+    confirm: Option<controls::Confirm>,
     scroll: usize,
     max_scroll: usize,
     wrap_width: u16,
@@ -60,7 +79,7 @@ struct Ui {
     command_busy: bool,
     next: Option<Job>,
     sync: bool,
-    lock: bool,
+    exit: Exit,
     controls: controls::Controls,
     graphics: graphics::Graphics,
     transfer: Option<chat_client::Progress>,
@@ -72,13 +91,18 @@ impl Ui {
             view,
             editor: Editor::default(),
             drafts: BTreeMap::new(),
+            reply_to: None,
+            selection: selection::Selection::default(),
+            menu: None,
+            clipboard: zeroize::Zeroizing::new(String::new()),
+            copy_pending: false,
             notice: None,
             error: None,
             socket: Connection::Connecting,
             reader: None,
             panel: None,
             panel_offset: 0,
-            confirm: false,
+            confirm: None,
             scroll: 0,
             max_scroll: 0,
             wrap_width: 0,
@@ -87,7 +111,7 @@ impl Ui {
             command_busy: false,
             next: None,
             sync: true,
-            lock: false,
+            exit: Exit::Quit,
             controls: controls::Controls::default(),
             graphics: graphics::Graphics::default(),
             transfer: None,
@@ -96,23 +120,32 @@ impl Ui {
 
     fn open(&mut self, panel: Panel) {
         self.controls.dragging = None;
+        self.menu = None;
         self.reader = None;
-        self.controls.upload = None;
         self.panel = Some(panel);
         self.panel_offset = 0;
-        self.confirm = false;
+        self.confirm = None;
     }
 
     fn schedule(&mut self, focus: Focus, task: Task) {
         if let Some(Job {
-            task: Task::Input(_) | Task::Upload(_),
+            task: Task::Input(_) | Task::Upload(_) | Task::Recall(_),
             ..
         }) = self.next
         {
             self.notice = Some(tr("Waiting to send", "等待发送").into());
             return;
         }
-        self.next = Some(Job { focus, task });
+        let reply_to = match &task {
+            Task::Input(s) if !s.starts_with('/') || s.starts_with("//") => self.reply_to.take(),
+            Task::Upload(_) => self.reply_to.take(),
+            _ => None,
+        };
+        self.next = Some(Job {
+            focus,
+            task,
+            reply_to,
+        });
     }
 
     fn switch(&mut self, back: bool) {
@@ -165,11 +198,14 @@ impl Ui {
                 let previous = self.view.focus;
                 if view.focus.room != previous.room {
                     self.reader = None;
-                    if !self.editor.text.is_empty() {
-                        self.drafts
-                            .insert(previous.room, std::mem::take(&mut self.editor));
+                    if !self.editor.text.is_empty() || self.reply_to.is_some() {
+                        self.drafts.insert(
+                            previous.room,
+                            (std::mem::take(&mut self.editor), self.reply_to.take()),
+                        );
                     }
-                    self.editor = self.drafts.remove(&view.focus.room).unwrap_or_default();
+                    (self.editor, self.reply_to) =
+                        self.drafts.remove(&view.focus.room).unwrap_or_default();
                     self.controls.reset();
                     self.scroll = 0;
                 } else if view.focus.skip != previous.skip {
@@ -180,6 +216,24 @@ impl Ui {
                     };
                 } else if view.total > self.view.total && !reply.syncing {
                     self.scroll = 0;
+                }
+                if view.focus != previous || !self.selection.valid(&view.messages) {
+                    self.selection.clear();
+                    self.menu = None;
+                }
+                if self.reader.as_ref().is_some_and(|r| {
+                    !view
+                        .messages
+                        .iter()
+                        .any(|m| m.position == r.position && m.original.is_some())
+                }) {
+                    self.reader = None;
+                }
+                if self
+                    .reply_to
+                    .is_some_and(|p| view.messages.iter().any(|m| m.position == p && m.recalled))
+                {
+                    self.reply_to = None;
                 }
                 self.view = view;
             }
@@ -196,10 +250,13 @@ impl Ui {
             }
             Err(e) => {
                 self.error = Some(error(&e));
-                if let Some(draft) = reply.retry
+                if let Some((draft, reply_to)) = reply.retry
                     && self.editor.text.is_empty()
                 {
                     self.editor.insert(&draft);
+                    if reply_to.is_some() {
+                        self.reply_to = reply_to;
+                    }
                 }
             }
         }
@@ -215,6 +272,7 @@ impl Ui {
             std::mem::take(&mut self.sync).then_some(Job {
                 focus: self.view.focus,
                 task: Task::Sync,
+                reply_to: None,
             })
         });
         self.command_busy = job
@@ -230,15 +288,16 @@ async fn interact(
     input: &mut EventStream,
     mut client: Client,
     display: Option<graphics::Display>,
-) -> Result<bool> {
-    let mut ui = Ui::new(View::capture(&mut client, Focus::default())?);
+) -> Result<Exit> {
+    let mut cache = session::Summaries::default();
+    let mut ui = Ui::new(View::capture(&mut client, Focus::default(), &mut cache)?);
     ui.graphics.display = display;
     let api = client.api().clone();
     let mut progress = client.transfers();
     let mut hints = client.api().notifications();
     let (jobs, receiver) = mpsc::channel(1);
     let (sender, mut replies) = mpsc::channel(1);
-    let worker = tokio::spawn(session::work(client, receiver, sender));
+    let worker = tokio::spawn(session::work(client, cache, receiver, sender));
     let mut fallback = time::interval(Duration::from_secs(20));
     fallback.set_missed_tick_behavior(MissedTickBehavior::Skip);
     fallback.tick().await;
@@ -246,6 +305,7 @@ async fn interact(
         if let Some(job) = ui.take_job() {
             jobs.send(job).await.context("client stopped")?;
         }
+        ui.flush_clipboard()?;
         terminal.draw(|f| render::draw(f, &mut ui))?;
         tokio::select! {
             event=input.next()=>match event.transpose()? {
@@ -271,7 +331,7 @@ async fn interact(
     }
     worker.abort();
     let _ = worker.await;
-    Ok(ui.lock)
+    Ok(ui.exit)
 }
 
 pub async fn run(
@@ -285,6 +345,15 @@ pub async fn run(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
         "the TUI requires a terminal. Try chat --help for CLI commands"
     );
+    let path = crate::palette::theme_path(root);
+    let palette = crate::palette::Palette::load(&path).with_context(|| {
+        format!(
+            "{} {}",
+            tr("Cannot load theme", "无法读取主题"),
+            path.display()
+        )
+    })?;
+    let _ = PALETTE.set(palette);
     let mut terminal = ratatui::try_init()?;
     let config = auth::Launch {
         root,
@@ -305,7 +374,12 @@ pub async fn run(
             result = async {
                 let mut first = true;
                 while let Some(client)=auth::sign_in(&mut terminal, &mut input, &config, first).await? {
-                    if !interact(&mut terminal, &mut input, client, display.clone()).await? { break; }
+                    let profile = client.profile();
+                    match interact(&mut terminal, &mut input, client, display.clone()).await? {
+                        Exit::Quit => break,
+                        Exit::Logout => profile.logout(root)?,
+                        Exit::Lock => {}
+                    }
                     first = false;
                 }
                 Ok(())
@@ -327,6 +401,7 @@ mod tests {
 
     fn view(first: Id, second: Id) -> View {
         View {
+            people: vec![],
             name: "@Pat".to_owned(),
             focus: Focus {
                 room: Some(first),
@@ -341,6 +416,7 @@ mod tests {
                     direct: false,
                     unread: 0,
                     detail: "3 members".to_owned(),
+                    summary: "Good evening".into(),
                 },
                 Card {
                     id: second,
@@ -349,10 +425,15 @@ mod tests {
                     direct: true,
                     unread: 0,
                     detail: "unverified".to_owned(),
+                    summary: "Private request".into(),
                 },
             ],
             messages: vec![Message {
-                heading: "@Pat".to_owned(),
+                heading: "Pat".to_owned(),
+                handle: "@Pat".into(),
+                recalled: false,
+                mentions: vec![],
+                quote: None,
                 sender: first,
                 when: session::Timestamp::from_time(::time::OffsetDateTime::UNIX_EPOCH),
                 position: 1,
@@ -468,7 +549,11 @@ mod tests {
             .map(|n| {
                 let author = if n == 3 { other } else { id };
                 Message {
-                    heading: if author == id { "@First" } else { "@Next" }.into(),
+                    heading: if author == id { "First" } else { "Next" }.into(),
+                    handle: if author == id { "@First" } else { "@Next" }.into(),
+                    recalled: false,
+                    mentions: vec![],
+                    quote: None,
                     position: n + 1,
                     when: session::Timestamp::from_time(base + ::time::Duration::minutes(n as i64)),
                     sender: author,
@@ -488,10 +573,40 @@ mod tests {
         let stamps = &ui.view.messages;
         assert_ne!(stamps[1].when.day, stamps[2].when.day);
         assert!(screen.contains(&stamps[2].when.day));
-        ui.key(KeyEvent::new(KeyCode::F(3), Mod::NONE));
-        ui.key(KeyEvent::new(KeyCode::Left, Mod::NONE));
+        for _ in 0..2 {
+            ui.key(KeyEvent::new(KeyCode::Up, Mod::CONTROL));
+        }
         assert!(frame(&mut ui, 92, 24).contains("00:00:38 UTC+05:30"));
         assert!(frame(&mut ui, 28, 10).contains("00:00:38 UTC+05:30"));
+        ui.key(KeyEvent::new(KeyCode::F(3), Mod::NONE));
+        assert!(ui.reader.is_none());
+    }
+
+    #[test]
+    fn tab_never_switches_rooms_and_replaces_only_the_mention_at_the_cursor() {
+        let mut ui = Ui::new(view(Id::new(), Id::new()));
+        let tab = KeyEvent::new(KeyCode::Tab, Mod::NONE);
+        ui.key(tab);
+        ui.key(KeyEvent::new(KeyCode::BackTab, Mod::SHIFT));
+        assert!(ui.next.is_none());
+        ui.view.people = vec![people::Person {
+            name: "Pat".into(),
+            display: "帕特".into(),
+            member: true,
+            ..Default::default()
+        }];
+        ui.editor = Editor::from("hey @pat，ok");
+        ui.editor.cursor = 6;
+        ui.key(tab);
+        assert_eq!(ui.editor.text, "hey @Pat，ok");
+        ui.editor = Editor::from("/dm");
+        ui.controls.reset();
+        ui.key(tab);
+        assert_eq!(ui.editor.text, "/dm @");
+        ui.key(tab);
+        assert_eq!(ui.editor.text, "/dm @Pat ");
+        ui.key(tab);
+        assert!(ui.next.is_none());
     }
 
     #[test]
@@ -503,11 +618,11 @@ mod tests {
         }
         ui.key(KeyEvent::new(KeyCode::Tab, Mod::NONE));
         assert_eq!(ui.editor.text, "/dissolve");
-        assert!(ui.next.is_none() && !ui.confirm);
+        assert!(ui.next.is_none() && ui.confirm.is_none());
         ui.key(KeyEvent::new(KeyCode::Enter, Mod::NONE));
-        assert!(ui.confirm && ui.next.is_none());
+        assert!(ui.confirm.is_some() && ui.next.is_none());
         ui.key(KeyEvent::new(KeyCode::Esc, Mod::NONE));
-        assert!(ui.next.is_none() && !ui.confirm);
+        assert!(ui.next.is_none() && ui.confirm.is_none());
     }
 
     #[test]
@@ -515,7 +630,7 @@ mod tests {
         let mut ui = Ui::new(view(Id::new(), Id::new()));
         ui.editor.insert("/dissolve");
         assert!(!ui.submit(false));
-        assert!(ui.next.is_none() && ui.confirm);
+        assert!(ui.next.is_none() && ui.confirm.is_some());
         ui.key(KeyEvent::new(KeyCode::Char('y'), Mod::NONE));
         assert!(matches!(ui.take_job().unwrap().task,Task::Input(command) if command=="/dissolve"));
     }

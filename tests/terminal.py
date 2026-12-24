@@ -1,4 +1,5 @@
 """Drive the normal chat binary through a real pseudo-terminal, without a GUI."""
+import base64
 import codecs
 import contextlib
 import fcntl
@@ -47,15 +48,26 @@ class Terminal:
         if button < 64:
             self.type(f"\x1b[<{button};{x+1};{y+1}m")
 
-    def click(self, label, *, last=False):
+    def target(self, label, *, last=False, start=0):
         self.until(label)
         rows = list(enumerate(self.cells))
         for y, row in reversed(rows) if last else rows:
-            for x in range(len(row)):
+            for x in range(start, len(row)):
                 if "".join(row[x:]).startswith(label):
-                    self.mouse(x, y)
-                    return
+                    return x, y
         raise AssertionError("missing target " + label)
+
+    def click(self, label, *, last=False, button=0):
+        self.mouse(*self.target(label, last=last), button)
+
+    def message(self, label):
+        # Skip room summaries that can contain the same excerpt.
+        return self.target(label, last=True, start=self.width // 4)
+
+    def preview(self, label):
+        self.mouse(*self.message(label))
+        assert "Attachment #" not in self.until("Ctrl+C")
+        self.mouse(*self.message(label))
 
     def consume(self, data):
         self.raw.extend(data)
@@ -143,7 +155,7 @@ class Terminal:
         os.close(self.slave)
 
     def quit(self):
-        self.type("\x03")
+        self.type("\x04")
         self.proc.wait(5)
         assert self.proc.returncode == 0
         assert termios.tcgetattr(self.slave) == self.normal, "raw mode leaked into the shell"
@@ -185,7 +197,11 @@ def terminal_rooms(owner, peer):
         term.until("OpenSesame")
         term.type("/group Cobalt\r")
         term.until("Invite someone")
-        term.type("/invite b.ob_-1\r")
+        term.type("/inv\t")
+        term.until("/invite @")
+        term.type("b.ob\t")
+        term.until("/invite @b.ob_-1")
+        term.type("\r")
         term.until("Invited @b.ob_-1")
         invitation = next(row for row in peer("rooms").splitlines() if row.endswith("\tCobalt"))
         group = invitation.split("\t")[0]
@@ -197,7 +213,9 @@ def terminal_rooms(owner, peer):
         term.until("Room members")
         term.type("q")
         term.until("Message")
-        term.type("\t")
+        term.type("\t\x1b[Z")
+        assert "RoomGreeting" in term.until("RoomGreeting")
+        term.type("\x1b[A")
         term.until("OpenSesame")
         term.quit()
     print("PASS  TUI request, acceptance, group creation, invitations, roster and room switching", flush=True)
@@ -260,6 +278,8 @@ def onboarding(work, env, chat, url):
         one.until("live")
         two.until("live")
         one.type("/dm sunbird\r")
+        one.until("Use @username")
+        one.type("\x15/dm @sunbird\r")
         one.until("Waiting for acceptance")
         two.until("Private request")
         two.type("/accept\r")
@@ -267,8 +287,54 @@ def onboarding(work, env, chat, url):
         two.type("TwoAtOnce\r")
         one.until("TwoAtOnce")
         two.quit()
+        one.type("/logout\r")
+        one.until("Log out @SunBird?")
+        one.type("y")
+        assert "@SunBird" not in one.until("Choose an account")
+        one.click("@sunbird", button=2)
+        one.until("Log out locally?")
+        one.type("\x1b")
+        one.until("Choose an account")
+        one.type("\x1b[3~")
+        one.click("Y Log out")
+        one.until("Sign in")
         one.quit()
-    print("PASS  locale precedence, Chinese registration, masked secrets, lock, password login and simultaneous accounts", flush=True)
+    assert not list(a.directory.rglob("device.vault"))
+    assert len(b("devices").splitlines()) == 2
+    print("PASS  locale, registration, masked login, lock, simultaneous accounts and both logout paths", flush=True)
+
+
+def message_actions(term, peer, room):
+    x, y = term.message("Hawthorn")
+    term.mouse(x, y)
+    term.until("UTC+08:00")
+    term.mouse(x, y)
+    assert " Close " not in term.until("Ctrl+C copy")
+    # A selection crosses two compact rows, with a partial word at either end.
+    end_x, end_y = term.message("Rowan")
+    term.type(f"\x1b[<0;{x+4};{y+1}M")
+    term.type(f"\x1b[<32;{end_x+3};{end_y+1}M\x1b[<0;{end_x+3};{end_y+1}m")
+    term.type("\x03")
+    term.until("Copied")
+    assert b"\x1b]52;c;" + base64.b64encode(b"thorn\nRow") + b"\x07" in term.raw
+    term.type("\x19")
+    term.until("thorn↵Row")
+    term.type("\x15")
+    term.mouse(x, y, 2)
+    assert "Recall" not in term.until("Reply")
+    term.click(" Reply")
+    term.until("Reply #")
+    term.type("Thanks @Fi\tfor the note\r")
+    screen = term.until("Thanks Field @Field for the note")
+    assert "@Field · Hawthorn" in screen
+    assert "↪ #" in peer("history", room, "--limit", "1")
+    term.mouse(*term.message("Thanks Field"), 2)
+    term.click(" Recall")
+    term.until("Y to recall")
+    term.click("Confirm")
+    assert "Thanks Field" not in term.until("[recalled]")
+    assert peer("history", room, "--limit", "1").endswith("[recalled]")
+    print("PASS  select, drag, copy, reply, mention completion and own recall", flush=True)
 
 
 def interactions(work, env, chat, url):
@@ -329,10 +395,7 @@ def interactions(work, env, chat, url):
         assert "Hawthorn" in items[index+1] and "Rowan" in items[index+2]
         assert not items[index+3].split("│")[-2].strip() and "@Aster" in items[index+4]
         assert all(re.search(r"\d\d:\d\d\s*│$", row) for row in items[index:index+3])
-        term.click("Hawthorn")
-        term.until("UTC+08:00")
-        term.click("Close")
-        term.until("Moonrise")
+        message_actions(term, b, room)
         term.type("/gro")
         term.until("Create a group")
         term.type("\t")
@@ -356,7 +419,7 @@ def interactions(work, env, chat, url):
         term.until("Image PNG 96×60")
         assert re.search(rb"\x1bP[0-9;]*q.+?\x1b\\", term.raw, re.DOTALL), "no SIXEL image data emitted"
         assert "[image] PNG" in b("history", room)
-        term.click("east bank")
+        term.preview("east bank")
         term.click("Save as")
         term.until("/save ")
         copy = work / "saved image"
@@ -369,7 +432,7 @@ def interactions(work, env, chat, url):
         term.until("small note.txt · File · ")
         assert "[file] small note.txt" in b("history", room)
         term.type("\x1bOR")
-        term.until("Message #")
+        term.until("Attachment #")
         term.until("Uploaded over terminal paste")
         term.type("\x1b")
         term.until("Type a message")
@@ -395,7 +458,7 @@ def interactions(work, env, chat, url):
         term.type("y")
         term.until("图片格式不支持")
         a("send-file", room, note)
-        term.click("small note.txt · 文件", last=True)
+        term.preview("small note.txt · 文件")
         term.until("纯文本 · UTF-8")
         assert "另存为" in term.until("Uploaded over terminal paste")
         term.click("关闭")
@@ -497,7 +560,10 @@ def reader_check(a, b, room, work):
         assert w <= 320 and h <= 200
         start = len(term.raw)
         # Click the rendered graphic, below its caption.
-        y = next(y for y, cells in enumerate(term.cells) if "large-view.dat" in "".join(cells))
+        _, y = term.message("large-view.dat")
+        term.mouse(31, y+1)
+        term.until("Ctrl+C copy")
+        assert not dimensions(start) or dimensions(start)[0] <= 320
         term.mouse(31, y+1)
         term.until("PNG 960×600 · Kitty", ready_when=lambda: dimensions(start))
         wide, high, cols, rows = dimensions(start)
@@ -534,7 +600,8 @@ def reader_check(a, b, room, work):
         assert "Magnolia" not in term.until("step 05")
         term.click("Close")
         term.until("Type a message")
-        term.click("large-view.dat")
+        term.preview("large-view.dat")
+        term.until("PNG 960×600 · Unicode blocks")
         term.type("\x1b[D\x1b[D")
         term.until("Magnolia")
         term.quit()

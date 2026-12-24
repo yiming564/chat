@@ -62,11 +62,11 @@ def attachment_checks(work, env, chat, url):
         with contextlib.closing(Terminal(b)) as term:
             term.until("false.png")
             control.corrupt_file = True
-            term.click("false.png")
+            term.preview("false.png")
             term.until("Preview unavailable")
             assert not control.corrupt_file and b"attachment-marker-" not in term.raw
             term.click("Close")
-            term.click("false.png")
+            term.preview("false.png")
             term.until("hex dump")
             assert "61 74 74 61 63 68 6d 65" in term.until("attachme")
             term.quit()
@@ -143,7 +143,7 @@ def large_transfer(work, env, chat):
         assert "1073741824 bytes" in log
         from terminal import Terminal
         with contextlib.closing(Terminal(b)) as term:
-            term.click("one-gib.bin")
+            term.preview("one-gib.bin")
             term.until("The preview limit is 64 MiB")
             term.until("Save as")
             assert control.downloads == 0
