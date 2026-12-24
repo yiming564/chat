@@ -22,6 +22,7 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 - [Messaging protocol design](specs/protocol.md) describes trust boundaries, key distribution and history recovery.
 - [First release plan](plans/messaging.md) records the original checkpoints and verification.
 - [Terminal onboarding and attachments](plans/terminal.md) tracks registration, file sharing, interaction and the terminal screenshot.
+- [Original previews and native releases](plans/reader.md) tracks the attachment reader and platform packages.
 
 ## Working on a change
 

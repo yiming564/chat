@@ -4,6 +4,15 @@
 
 ## 尚未发布
 
+### 新增
+
+- 为 Windows x64、macOS Intel 和 Apple 芯片、Linux x64 和 ARM64 提供原生客户端和服务端程序包。GitHub Release 附 SHA-256 校验和。
+- 消息阅读器可以查看校验后的原图、高亮代码、排版后的 Markdown 和纯文本。
+
+### 修复
+
+- 仅支持基础 Kitty 图形时跳过 Unicode 占位符。启用图片支持的 VS Code 终端优先使用 iTerm2。
+
 ## 0.2.0 - 2026-12-24
 
 ### 新增

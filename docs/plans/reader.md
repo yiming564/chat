@@ -1,0 +1,21 @@
+# Original previews and native releases
+
+[简体中文](../zh-CN/plans/reader.md)
+
+## Goal
+
+Let a user inspect an encrypted attachment without leaving the terminal, and download the client and relay for Windows, macOS and Linux. The user approved 0.3.0 with a GitHub Release and GHCR publication.
+
+## Steps
+
+- [x] Check terminal reports and the 0.2.0 client. A basic Kitty reply did not prove support for Unicode placeholders. VS Code can return that reply while drawing placeholder characters as text.
+- [ ] Prefer a working renderer in VS Code, including SSH sessions, and test negotiation with Windows Terminal.
+- [ ] Adapt native paths, profile persistence, terminal queries and shutdown to all three systems.
+- [ ] Open full-size original pictures, highlighted code and styled Markdown from the selected message. Keep the reader responsive, bounded and read-only. Preserve the save action and exact timestamp.
+- [ ] Build, test and archive both binaries on five native runner targets. Publish checksums and bilingual release notes with the assets for the matching tag.
+- [ ] Check the workspace, terminal interaction, service and packaging against the [development guide](../development.md).
+
+## Checkpoints
+
+- Baseline is `v0.2.0`. No database or protocol change is planned. Leave unrelated local files outside the release.
+- A drag across SSH can deliver a path known only to the host. A local client must be able to use the native path directly. Never send a failed drop as a message without user intent.
