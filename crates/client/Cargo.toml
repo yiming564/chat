@@ -9,7 +9,6 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-base64.workspace = true
 chat-protocol.workspace = true
 futures-util.workspace = true
 minicbor.workspace = true
@@ -20,4 +19,3 @@ tempfile.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true
-zeroize.workspace = true

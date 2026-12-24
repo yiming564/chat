@@ -1,0 +1,259 @@
+use anyhow::{Context, Result, ensure};
+use chat_protocol::{crypto::*, identity::*, message::*, proof::Part, ratchet::*, room::*, *};
+use minicbor::{Decode, Encode};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+#[derive(Clone, Encode, Decode)]
+pub struct Contact {
+    #[n(0)]
+    pub directory: Directory,
+    #[n(1)]
+    pub profile: Signed<Profile>,
+    #[n(2)]
+    pub verified: bool,
+}
+
+impl Contact {
+    pub fn name(&self) -> &str {
+        &self.directory.identity.username
+    }
+    pub fn display(&self) -> &str {
+        &self.profile.body.display
+    }
+    pub fn fingerprint(&self) -> String {
+        self.directory.identity.root.fingerprint()
+    }
+}
+
+#[derive(Clone, Encode, Decode)]
+pub struct Conversation {
+    #[n(0)]
+    pub room: Room,
+    #[n(1)]
+    pub events: Vec<RoomEvent>,
+    #[n(2)]
+    pub read: u64,
+}
+
+#[derive(Encode, Decode)]
+pub struct Outbox {
+    #[n(0)]
+    pub packet: Packet,
+    #[n(1)]
+    pub sender: Sender,
+    #[n(2)]
+    pub sessions: Option<Ratchets>,
+    #[n(3)]
+    pub parts: Vec<Part<Parcel>>,
+}
+
+#[derive(Clone, Encode, Decode)]
+pub struct Line {
+    #[n(0)]
+    pub id: Id,
+    #[n(1)]
+    pub room: Id,
+    #[n(2)]
+    pub user: Id,
+    #[n(3)]
+    pub position: u64,
+    #[n(4)]
+    pub sent: u64,
+    #[n(5)]
+    pub content: Content,
+}
+
+#[derive(Encode, Decode)]
+pub struct State {
+    #[n(0)]
+    pub keys: LocalKeys,
+    #[n(1)]
+    pub contacts: BTreeMap<Id, Contact>,
+    #[n(2)]
+    pub rooms: BTreeMap<Id, Conversation>,
+    #[n(3)]
+    pub prekeys: Prekeys,
+    #[n(4)]
+    pub archives: BTreeMap<Hash, KemKey>,
+    #[n(5)]
+    pub sessions: Ratchets,
+    #[n(6)]
+    pub senders: BTreeMap<Id, Sender>,
+    #[n(7)]
+    pub receivers: BTreeMap<Id, Receiver>,
+    #[n(8)]
+    pub cursor: u64,
+    #[n(9)]
+    pub index: BTreeMap<Id, Vec<(u64, Id)>>,
+    #[n(10)]
+    pub pending: Option<Outbox>,
+    #[n(11)]
+    pub pair: Option<Signed<chat_protocol::api::Pair>>,
+}
+
+impl State {
+    pub fn new(keys: LocalKeys, prekeys: Prekeys) -> Self {
+        Self {
+            keys,
+            prekeys,
+            contacts: BTreeMap::new(),
+            rooms: BTreeMap::new(),
+            archives: BTreeMap::new(),
+            sessions: Ratchets::default(),
+            senders: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            cursor: 0,
+            index: BTreeMap::new(),
+            pending: None,
+            pair: None,
+        }
+    }
+}
+
+/// Only non-secret routing information and the wrapped master are stored in clear.
+#[derive(Clone, Encode, Decode)]
+pub struct Header {
+    #[n(0)]
+    pub version: u16,
+    #[n(1)]
+    pub server: String,
+    #[n(2)]
+    pub username: String,
+    #[n(3)]
+    pub device: Id,
+    #[n(4)]
+    pub slot: PasswordSlot,
+}
+
+#[derive(Encode, Decode)]
+struct FileData {
+    #[n(0)]
+    header: Header,
+    #[n(1)]
+    state: Sealed,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    _lock: File,
+}
+
+impl Store {
+    pub fn lock(dir: &Path, create: bool) -> Result<Self> {
+        if create {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(dir)?;
+        }
+        ensure!(
+            dir.is_dir(),
+            "no device at {}. Activate, link or recover first",
+            dir.display()
+        );
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(dir.join("device.lock"))?;
+        lock.try_lock().context("this profile is already open")?;
+        let store = Self {
+            dir: dir.to_owned(),
+            _lock: lock,
+        };
+        if create {
+            ensure!(
+                !store.path().exists(),
+                "use an empty profile directory for a new device"
+            );
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(dir.join("history"))?;
+        }
+        Ok(store)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join("device.vault")
+    }
+    fn message_path(&self, position: u64) -> PathBuf {
+        self.dir
+            .join("history")
+            .join(format!("{position:020}.vault"))
+    }
+    pub fn load(&self) -> Result<(Header, Sealed)> {
+        let record: FileData =
+            unpack(&fs::read(self.path()).context("cannot read encrypted device")?)?;
+        ensure!(record.header.version == 1, "unsupported profile version");
+        Ok((record.header, record.state))
+    }
+    pub fn save(&self, header: &Header, key: &Secret, state: &State) -> Result<()> {
+        let sealed = key.seal(&tagged("local-state", header), state)?;
+        atomic(
+            &self.path(),
+            &pack(FileData {
+                header: header.clone(),
+                state: sealed,
+            }),
+        )
+    }
+    pub fn write_line(&self, key: &Secret, line: &Line) -> Result<()> {
+        let sealed = key.seal(&tagged("history-row", line.position), line)?;
+        atomic(&self.message_path(line.position), &pack(sealed))
+    }
+    pub fn read_line(&self, key: &Secret, position: u64) -> Result<Line> {
+        let sealed = unpack(&fs::read(self.message_path(position))?)?;
+        key.open(&tagged("history-row", position), &sealed)
+    }
+}
+
+pub fn local_key(master: &Secret, header: &Header) -> Secret {
+    master.derive("device-storage", (header.slot.kdf.account, header.device))
+}
+
+fn atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let parent = path.parent().context("missing profile directory")?;
+    let mut tmp = NamedTempFile::new_in(parent)?;
+    tmp.write_all(data)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exclusive_profile_and_history_integrity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::lock(dir.path(), true)?;
+        assert!(Store::lock(dir.path(), false).is_err());
+        let key = Secret::random();
+        let line = Line {
+            id: Id::new(),
+            room: Id::new(),
+            user: Id::new(),
+            position: 1,
+            sent: now(),
+            content: Content::text("confidential text")?,
+        };
+        store.write_line(&key, &line)?;
+        assert_eq!(store.read_line(&key, 1)?.id, line.id);
+        let bytes = fs::read(store.message_path(1))?;
+        assert!(!bytes.windows(12).any(|w| w == b"confidential"));
+        fs::write(store.message_path(2), bytes)?;
+        assert!(store.read_line(&key, 2).is_err());
+        Ok(())
+    }
+}

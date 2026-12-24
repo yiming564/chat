@@ -1,0 +1,330 @@
+use super::*;
+use crate::account::refresh;
+use chat_protocol::{api::*, message::*, proof::Part, ratchet::*};
+use std::collections::BTreeSet;
+
+impl Client {
+    pub async fn sync(&mut self) -> Result<usize> {
+        self.flush().await?;
+        let before = self.state.cursor;
+        let inventory: Inventory = self.api.call(Call::Inventory).await?;
+        let me = self.user();
+        let mut changed = false;
+        if inventory.head != self.me()?.directory.head()? || self.state.pair.is_some() {
+            refresh(&self.api, &mut self.state.contacts, &[me]).await?;
+            let active = self.me()?.directory.verify()?;
+            ensure!(
+                active.get(self.device())?.key == self.state.keys.key.public()?,
+                "device identity changed"
+            );
+            self.state.pair = None;
+            self.state.senders.clear();
+            changed = true;
+        }
+        let head = self.me()?.directory.head()?;
+        if !self.state.archives.contains_key(&head) {
+            let grant: Part<Grant> = self.api.call(Call::Grant(head)).await?;
+            let directory = &self.me()?.directory;
+            let secret = directory.latest()?.unlock(
+                &self.state.keys.encryption,
+                Some(self.device()),
+                &grant,
+            )?;
+            self.state.archives = directory.history_keys(secret)?;
+            changed = true;
+        }
+        if changed {
+            self.save()?;
+        }
+        if inventory.renew || inventory.count < PREKEY_TARGET as u64 / 2 {
+            let mut upload = vec![];
+            let needed = PREKEY_TARGET.saturating_sub(inventory.count as usize);
+            for fallback in
+                std::iter::repeat_n(false, needed).chain(inventory.renew.then_some(true))
+            {
+                let (public, private) = issue(&self.state.keys, fallback)?;
+                self.state.prekeys.insert(public.body.id, private);
+                upload.push(public);
+            }
+            // The private half must outlive even a lost upload response.
+            self.save()?;
+            self.api.submit(Call::Refill(upload)).await?;
+        }
+        self.refresh_rooms().await?;
+        loop {
+            let deliveries: Vec<Delivery> = self.api.call(Call::Pull(self.state.cursor)).await?;
+            if deliveries.is_empty() {
+                break;
+            }
+            for delivery in deliveries {
+                self.receive(delivery).await?;
+            }
+            self.save()?;
+        }
+        Ok((self.state.cursor - before) as usize)
+    }
+
+    pub(crate) async fn refresh_rooms(&mut self) -> Result<()> {
+        let mut after = None;
+        let mut changed = false;
+        loop {
+            let rows: Vec<RoomPage> = self.api.call(Call::Rooms(after)).await?;
+            for row in &rows {
+                ensure!(
+                    after.is_none_or(|prev| row.id > prev),
+                    "out-of-order room list"
+                );
+                after = Some(row.id);
+                let old = self.state.rooms.get(&row.id);
+                if let Some(old) = old {
+                    ensure!(row.revision >= old.room.revision, "room rolled back");
+                    if row.revision == old.room.revision {
+                        ensure!(row.head == old.room.head, "room fork detected");
+                        continue;
+                    }
+                }
+                let mut view = old.cloned();
+                while view.as_ref().map_or(0, |v| v.room.revision) < row.revision {
+                    let since = view.as_ref().map_or(0, |v| v.room.revision);
+                    let events: Vec<RoomEvent> = self.api.call(Call::Events(row.id, since)).await?;
+                    ensure!(
+                        !events.is_empty() && events.len() <= MAX_PAGE,
+                        "incomplete room history"
+                    );
+                    let mut ids = BTreeSet::new();
+                    for event in &events {
+                        ids.insert(event.body.actor.user);
+                        if let Action::Direct(target) | Action::Invite(target) = &event.body.action
+                        {
+                            ids.insert(target.id);
+                        }
+                    }
+                    refresh(
+                        &self.api,
+                        &mut self.state.contacts,
+                        &ids.into_iter().collect::<Vec<_>>(),
+                    )
+                    .await?;
+                    for signed in events {
+                        ensure!(signed.body.room == row.id, "wrong room history");
+                        if let Action::Direct(target) | Action::Invite(target) = &signed.body.action
+                        {
+                            ensure!(
+                                *target
+                                    == Target::from(&self.contact(target.id)?.directory.identity),
+                                "member identity substituted"
+                            );
+                        }
+                        let actor = &self.contact(signed.body.actor.user)?.directory;
+                        let next = Room::apply(view.as_ref().map(|v| &v.room), &signed, actor)?;
+                        if let Some(v) = view.as_mut() {
+                            v.room = next;
+                            v.events.push(signed);
+                        } else {
+                            view = Some(Conversation {
+                                room: next,
+                                events: vec![signed],
+                                read: 0,
+                            });
+                        }
+                        if view
+                            .as_ref()
+                            .is_some_and(|v| v.room.revision == row.revision)
+                        {
+                            break;
+                        }
+                    }
+                }
+                let next = view.context("missing room")?;
+                ensure!(next.room.head == row.head, "inconsistent room head");
+                self.state.rooms.insert(row.id, next);
+                self.state.senders.remove(&row.id);
+                changed = true;
+            }
+            if rows.len() < MAX_PAGE {
+                break;
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Replay only public, already authenticated events for a historical
+    /// authorization check. Never apply today's roster to old deliveries.
+    fn historical_room(&self, id: Id, head: Hash) -> Result<Room> {
+        let view = self.rooms().get(&id).context("room not synchronized")?;
+        if view.room.head == head {
+            return Ok(view.room.clone());
+        }
+        let mut prior = None;
+        for event in &view.events {
+            let identity = &self.contact(event.body.actor.user)?.directory.identity;
+            let next = Room::transition(prior.as_ref(), event, Target::from(identity))?;
+            if next.head == head {
+                return Ok(next);
+            }
+            prior = Some(next);
+        }
+        anyhow::bail!("room revision unavailable. Synchronize again")
+    }
+
+    async fn receive(&mut self, delivery: Delivery) -> Result<()> {
+        ensure!(
+            self.state.cursor.checked_add(1) == Some(delivery.position),
+            "non-contiguous inbox"
+        );
+        let packet = delivery.packet;
+        let period = packet.body.header.period;
+        let mut staged = None;
+        let mut receiver = if let Some(existing) = self.state.receivers.get(&period) {
+            existing.clone()
+        } else {
+            let materials: Materials = self.api.call(Call::Materials(period)).await?;
+            let b = &materials.certificate.body.binding;
+            ensure!(b.id == period, "wrong period certificate");
+            if self.historical_room(b.room, b.room_head).is_err() {
+                self.refresh_rooms().await?;
+            }
+            let room = self.historical_room(b.room, b.room_head)?;
+            ensure!(
+                room.recipients().get(&self.user())
+                    == Some(&hash("identity", &self.me()?.directory.identity)),
+                "message predates membership"
+            );
+            if self
+                .contact(b.actor.user)?
+                .directory
+                .at(b.actor.head)
+                .is_err()
+            {
+                refresh(&self.api, &mut self.state.contacts, &[b.actor.user]).await?;
+            }
+            let source = &self.contact(b.actor.user)?.directory;
+            materials.certificate.check(&room, source)?;
+            materials.certificate.check_packet(&packet)?;
+            let Parcel::Archive { account, head, .. } = &materials.archive.value else {
+                anyhow::bail!("missing archive")
+            };
+            ensure!(*account == self.user(), "wrong account");
+            let originally_active = self
+                .me()?
+                .directory
+                .at(*head)?
+                .active
+                .contains_key(&self.device());
+            let live = if originally_active && b.actor.device != self.device() {
+                let part = materials.live.context("missing live control")?;
+                part.verify(&materials.certificate.body.commitment)?;
+                let Parcel::Live(control) = part.value else {
+                    anyhow::bail!("invalid live control")
+                };
+                let mut pairs = self.state.sessions.clone();
+                let mut prekeys = self.state.prekeys.clone();
+                let secret = pairs.receive(&b.channel(self.device()), &control, &mut prekeys)?;
+                staged = Some((pairs, prekeys));
+                Some(secret)
+            } else {
+                ensure!(materials.live.is_none(), "unexpected live material");
+                None
+            };
+            Receiver::new(
+                materials.certificate,
+                self.user(),
+                self.state
+                    .archives
+                    .get(head)
+                    .context("unknown archive key, sync again")?,
+                &materials.archive,
+                live,
+            )?
+        };
+        let content = receiver.decrypt(&packet)?;
+        let binding = &receiver.certificate.body.binding;
+        let line = Line {
+            id: packet.body.header.id,
+            room: binding.room,
+            user: binding.actor.user,
+            position: delivery.position,
+            sent: packet.body.header.sent,
+            content,
+        };
+        self.store.write_line(&self.storage_key, &line)?;
+        if let Some((pairs, prekeys)) = staged {
+            self.state.sessions = pairs;
+            self.state.prekeys = prekeys;
+        }
+        if packet.body.header.index == 0 {
+            self.state.receivers.retain(|_, r| {
+                let old = &r.certificate.body.binding;
+                old.room != binding.room || old.actor.device != binding.actor.device
+            });
+        }
+        self.state.receivers.insert(period, receiver);
+        self.state
+            .index
+            .entry(line.room)
+            .or_default()
+            .push((line.position, line.user));
+        self.state.cursor = line.position;
+        Ok(())
+    }
+
+    pub async fn action(&mut self, room: Option<Id>, action: Action) -> Result<Id> {
+        self.sync().await?;
+        let previous = room.map(|id| self.room(id).map(|r| r.head)).transpose()?;
+        let id = room.unwrap_or_else(Id::new);
+        let body = Event {
+            room: id,
+            actor: self.actor()?,
+            previous,
+            action,
+        };
+        let event = Signed::new("room-event", body, &self.state.keys.key)?;
+        Room::apply(
+            room.map(|id| self.room(id)).transpose()?,
+            &event,
+            &self.me()?.directory,
+        )?;
+        let assigned: Id = self
+            .api
+            .call(Call::ChangeRoom(Box::new(event.clone())))
+            .await?;
+        self.refresh_rooms().await?;
+        let stored = self
+            .rooms()
+            .get(&assigned)
+            .context("room not returned by service")?;
+        if assigned == id {
+            ensure!(
+                stored.events.contains(&event),
+                "server omitted the signed room action"
+            );
+        } else {
+            let Action::Direct(target) = &event.body.action else {
+                anyhow::bail!("substituted room ID")
+            };
+            ensure!(
+                stored.room.kind == RoomType::Direct
+                    && stored.room.recipients().get(&target.id) == Some(&target.identity)
+                    && stored.room.visible(self.user()),
+                "wrong private room"
+            );
+        }
+        Ok(assigned)
+    }
+
+    pub async fn direct(&mut self, name: &str) -> Result<Id> {
+        let id = self.lookup(name).await?;
+        let target = Target::from(&self.contact(id)?.directory.identity);
+        self.action(None, Action::Direct(target)).await
+    }
+
+    pub async fn invite(&mut self, room: Id, name: &str) -> Result<()> {
+        let id = self.lookup(name).await?;
+        let target = Target::from(&self.contact(id)?.directory.identity);
+        self.action(Some(room), Action::Invite(target)).await?;
+        Ok(())
+    }
+}

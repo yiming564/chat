@@ -9,6 +9,8 @@
 - Decisions on room encryption, device trust, password slots, history recovery, membership and deployment.
 - Rust protocol library for deterministic CBOR, hybrid identities, device authorization, room policy, pairwise key distribution, Sender Keys and encrypted history.
 - Loopback-only `chatd` with administrator account provisioning, PostgreSQL delivery and archive storage, Valkey-backed sessions, HTTP synchronization and WebSocket notifications.
+- A shared Rust client and scriptable `chat` commands for activation, account password changes, device linking and recovery, fingerprint verification, private requests, group management and encrypted messaging.
+- A Ratatui interface with room drafts, scrollable history, unread counts, group commands, identity checks and WebSocket hints for live updates.
 
 ### Changed
 

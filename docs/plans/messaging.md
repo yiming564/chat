@@ -14,7 +14,7 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 - [x] Agree on room operations, delivery model, user interface and deployment stack.
 - [x] Review the consolidated plan, including case-sensitive usernames, public display names, dual signatures, short sessions and WebSocket update hints.
 - [x] Set up the Cargo workspace and verify the protocol primitives, account state, room policy and both ratchets.
-- [ ] Implement and verify the server and client, including API integration.
+- [x] Implement and verify the server and client, including API integration.
 - [ ] Provide English and Simplified Chinese documentation with cross-linked GitHub landing pages.
 - [ ] Configure GitHub Actions, push the completed work to the authorized repository and check GHCR publication of `ghcr.io/yiming564/chatd` with latest and commit tags.
 - [ ] Exercise the deployment paths, document limitations and verify release readiness.
@@ -59,7 +59,9 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | `cargo build -p chatd --offline` and strict Clippy | Passed. The binary rejected a non-loopback listener before connecting to storage. |
 | `python3 tests/integration.py --server-only` | Passed with disposable PostgreSQL 18 and Valkey 9. Checked registration, reissue, case-sensitive usernames, schema key types, readiness and HTTP error framing. |
 | Password policy clarification | Require the current password for an authenticated change. No alternate slot exists for a forgotten password. The protocol rewrap test passed against the new flow. |
+| `python3 tests/integration.py` | Passed with Docker-hosted PostgreSQL 18 and Valkey 9, a local relay and separate CLI processes. Tested private backlog release, group history boundaries, simultaneous sends, approval, revocation, password changes, recovery and exactly 1 MiB of UTF-8 text. |
+| Headless terminal verification | Passed in a Linux pseudo-terminal. Confirmed default TUI entry, real WebSocket updates, sending, modal navigation, device lock and terminal restoration. Ratatui rendering tests cover Unicode, narrow sizes, draft separation and history scrolling. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next connect client operations to the service, exercise messaging and recovery, and verify deployments. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next test retry paths, large distributions, network recovery and deployment. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.

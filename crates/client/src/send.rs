@@ -1,0 +1,148 @@
+use super::*;
+use crate::{account::refresh, store::Outbox};
+use chat_protocol::{api::Call, message::*, proof::Part, ratchet::Ratchets};
+
+impl Client {
+    async fn distribute(
+        &self,
+        room: &Room,
+        roster: Hash,
+    ) -> Result<(Sender, Ratchets, Vec<Part<Parcel>>)> {
+        let binding = Binding {
+            id: Id::new(),
+            room: room.id,
+            room_head: room.head,
+            actor: self.actor()?,
+            roster,
+            created: now(),
+        };
+        let mut distribution = Distribution::new(binding);
+        let mut sessions = self.state.sessions.clone();
+        let mut devices = Vec::new();
+        for (user, identity) in room.recipients() {
+            let directory = &self.contact(user)?.directory;
+            ensure!(
+                hash("identity", &directory.identity) == identity,
+                "roster identity mismatch"
+            );
+            let active = directory.at(directory.head()?)?.active;
+            ensure!(!active.is_empty(), "room member has no receiving device");
+            distribution.add_account(user, directory.head()?, &directory.latest()?.body.archive)?;
+            devices.extend(active.into_values().filter(|d| d.id != self.device()));
+        }
+        for batch in devices.chunks(MAX_PAGE) {
+            let targets: Vec<_> = batch
+                .iter()
+                .map(|d| d.id)
+                .filter(|&id| sessions.needs_prekey(room.id, id))
+                .collect();
+            let mut keys = BTreeMap::new();
+            if !targets.is_empty() {
+                let pks: Vec<Signed<Prekey>> =
+                    self.api.call(Call::Claim(room.id, targets.clone())).await?;
+                ensure!(pks.len() == targets.len(), "incomplete prekey reply");
+                for key in pks {
+                    ensure!(
+                        targets.contains(&key.body.device)
+                            && keys.insert(key.body.device, key).is_none(),
+                        "unexpected prekey"
+                    );
+                }
+            }
+            for device in batch {
+                distribution.add_device(&mut sessions, device, keys.get(&device.id))?;
+            }
+        }
+        let (sender, parts) = distribution.finish(&self.state.keys.key)?;
+        Ok((sender, sessions, parts))
+    }
+
+    pub async fn send(&mut self, id: Id, text: &str) -> Result<Id> {
+        let content = Content::text(text)?;
+        self.sync().await?;
+        let room = self.room(id)?.clone();
+        ensure!(
+            room.can_send(self.user()),
+            "accept this invitation before sending, or choose an active room"
+        );
+        let recipients: Vec<_> = room.recipients().into_keys().collect();
+        refresh(&self.api, &mut self.state.contacts, &recipients).await?;
+        let mut heads = BTreeMap::new();
+        for user in recipients {
+            heads.insert(user, self.contact(user)?.directory.head()?);
+        }
+        let digest = hash("roster", &heads);
+        let (mut sender, sessions, parts) = match self.state.senders.get(&id) {
+            Some(sender) if sender.current(&room, digest, now()) => {
+                (sender.clone(), None, Vec::new())
+            }
+            _ => {
+                let (sender, sessions, parts) = self.distribute(&room, digest).await?;
+                (sender, Some(sessions), parts)
+            }
+        };
+        let message = Id::new();
+        let packet = sender.encrypt(message, now(), &content)?;
+        self.state.pending = Some(Outbox {
+            packet,
+            sender,
+            sessions,
+            parts,
+        });
+        if let Err(e) = self.save() {
+            self.state.pending = None;
+            return Err(e);
+        }
+        self.flush().await?;
+        Ok(message)
+    }
+
+    pub fn pending(&self) -> Option<Id> {
+        self.state.pending.as_ref().map(|o| o.packet.body.header.id)
+    }
+
+    /// Never re-encrypt after an uncertain acknowledgement. The server
+    /// matches message IDs against the exact byte representation.
+    pub(crate) async fn flush(&mut self) -> Result<()> {
+        let Some(item) = &self.state.pending else {
+            return Ok(());
+        };
+        let binding = &item.sender.certificate.body.binding;
+        let room = binding.room;
+        let id = item.packet.body.header.id;
+        let result = async {
+            for page in item.parts.chunks(MAX_PAGE) {
+                self.api
+                    .submit(Call::Stage(binding.id, page.to_vec()))
+                    .await?;
+            }
+            let cert = item
+                .sessions
+                .is_some()
+                .then(|| Box::new(item.sender.certificate.clone()));
+            self.api
+                .submit(Call::Post(Box::new(item.packet.clone()), cert))
+                .await
+        }
+        .await;
+        if let Err(e) = result {
+            if e.downcast_ref::<HttpError>()
+                .is_some_and(|e| matches!(e.status, 400 | 403 | 409))
+            {
+                self.state.pending = None;
+                self.state.senders.remove(&room);
+                self.save()?;
+                return Err(e.context("send rejected. Synchronize and send again"));
+            }
+            return Err(e.context(format!(
+                "message {id} pending. Sync to retry the identical ciphertext"
+            )));
+        }
+        let item = self.state.pending.take().context("missing outbox")?;
+        if let Some(pairs) = item.sessions {
+            self.state.sessions = pairs;
+        }
+        self.state.senders.insert(room, item.sender);
+        self.save()
+    }
+}

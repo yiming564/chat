@@ -46,7 +46,7 @@ def process(command, env, log):
 
 
 @contextlib.contextmanager
-def services(work):
+def services(work, native=False):
     env = os.environ.copy()
     dbpass = secrets.token_hex(24)
     kvpass = secrets.token_hex(24)
@@ -55,6 +55,35 @@ def services(work):
     env["CHAT_VALKEY_URL"] = f"redis://:{kvpass}@127.0.0.1:{kvport}/0"
     env["CHAT_LISTEN"] = f"127.0.0.1:{port()}"
     env["PGPASSWORD"] = dbpass
+    if not native:
+        env["POSTGRES_PASSWORD"] = dbpass
+        with contextlib.ExitStack() as stack:
+            def container(*command):
+                identifier = run(["docker", "run", "--rm", "-d", "--network=host",
+                                  *command], env=env)
+                stack.callback(subprocess.run, ["docker", "stop", "-t", "3", identifier],
+                               stdout=subprocess.DEVNULL)
+                return identifier
+
+            env["CHAT_TEST_PG"] = container(
+                "--tmpfs", "/var/lib/postgresql", "-e", "POSTGRES_USER=chat",
+                "-e", "POSTGRES_PASSWORD", "postgres:18-alpine",
+                "-c", "listen_addresses=127.0.0.1", "-p", str(dbport))
+            env["CHAT_TEST_KV"] = container(
+                "valkey/valkey:9-alpine", "valkey-server", "--bind", "127.0.0.1",
+                "--port", str(kvport), "--requirepass", kvpass, "--save", "",
+                "--appendonly", "no")
+            for _ in range(200):
+                try:
+                    with socket.create_connection(("127.0.0.1", dbport), timeout=1), \
+                            socket.create_connection(("127.0.0.1", kvport), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                raise AssertionError("Docker test services did not become ready")
+            yield env
+        return
     pg = Path(run(["pg_config", "--bindir"]))
     secret = work / "pw"
     secret.write_text(dbpass)
@@ -79,7 +108,9 @@ def services(work):
 
 
 def sql(env, query):
-    return run(["psql", "-XAt", env["CHAT_DATABASE_URL"], "-v", "ON_ERROR_STOP=1",
+    command = (["docker", "exec", "-e", "PGPASSWORD", env["CHAT_TEST_PG"]]
+               if "CHAT_TEST_PG" in env else [])
+    return run([*command, "psql", "-XAt", env["CHAT_DATABASE_URL"], "-v", "ON_ERROR_STOP=1",
                 "-c", query], env=env)
 
 
@@ -134,6 +165,7 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
     parser.add_argument("--image", help="Run the relay from this Docker image")
     parser.add_argument("--server-only", action="store_true")
+    parser.add_argument("--native", action="store_true", help="Use locally installed PostgreSQL and Valkey")
     args = parser.parse_args()
     server = [args.bin_dir / "chatd"]
     if args.image:
@@ -141,7 +173,7 @@ def main():
                   "-e", "CHAT_LISTEN", "-e", "CHAT_VALKEY_URL", args.image]
     with tempfile.TemporaryDirectory(prefix="chat-test.") as root:
         work = Path(root)
-        with services(work) as env, contextlib.ExitStack() as stack:
+        with services(work, args.native) as env, contextlib.ExitStack() as stack:
             run([*server, "migrate"], env=env)
             url = start(work, env, server, stack)
             server_checks(env, server, url)

@@ -394,6 +394,7 @@ dependencies = [
  "futures-util",
  "ratatui",
  "rpassword",
+ "time",
  "tokio",
  "unicode-segmentation",
  "unicode-width",
@@ -405,7 +406,6 @@ name = "chat-client"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "chat-protocol",
  "futures-util",
  "minicbor",
@@ -416,7 +416,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
- "zeroize",
 ]
 
 [[package]]
