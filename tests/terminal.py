@@ -14,7 +14,8 @@ import unicodedata
 
 
 class Terminal:
-    def __init__(self, device, *, prompt=False, env=None):
+    def __init__(self, device, *, prompt=False, env=None,
+                 capabilities="\x1b[?64;4c\x1b[6;20;10t\x1b[0n"):
         self.device = device
         self.master, self.slave = pty.openpty()
         self.normal = termios.tcgetattr(self.slave)
@@ -23,6 +24,7 @@ class Terminal:
         args = device.command if prompt else device.invocation()
         self.raw = bytearray()
         self.probed = False
+        self.capabilities = capabilities
         self.proc = subprocess.Popen(args, stdin=self.slave,
                                      stdout=self.slave, stderr=self.slave,
                                      env=dict(env or device.env, TERM="xterm-256color"))
@@ -56,7 +58,7 @@ class Terminal:
         self.raw.extend(data)
         if not self.probed and b"\x1b[5n" in self.raw:
             self.probed = True
-            self.type("\x1b[?64;4c\x1b[6;20;10t\x1b[0n")
+            self.type(self.capabilities)
         # Ratatui sends only changed cells. Apply the subset of ANSI cursor
         # and erase operations used by Crossterm before inspecting a frame.
         stream = self.pending + self.decoder.decode(data)
@@ -66,11 +68,12 @@ class Terminal:
             char = stream[i]
             if char == "\x1b":
                 if stream.startswith(("\x1bP", "\x1b_", "\x1b]"), i):
-                    end = stream.find("\x1b\\", i+2)
+                    osc = stream.startswith("\x1b]", i)
+                    end = stream.find("\x07" if osc else "\x1b\\", i+2)
                     if end == -1:
                         self.pending = stream[i:]
                         return
-                    i = end+2
+                    i = end+(1 if osc else 2)
                     continue
                 match = re.match(r"\x1b\[([0-?]*)([ -/]*)([@-~])", stream[i:])
                 if not match:
@@ -277,7 +280,8 @@ def interactions(work, env, chat, url):
     note = work / "small note.txt"
     note.write_bytes(b"Uploaded over terminal paste")
     room = b("dm", "Aster", "Spruce")
-    local = dict(env, CHAT_IMAGES="auto", TZ="Asia/Shanghai")
+    local = dict(env, CHAT_IMAGES="auto", TZ="Asia/Shanghai", TERM_PROGRAM="", LC_TERMINAL="")
+    local.pop("TMUX", None)
     with contextlib.closing(Terminal(a, env=local)) as term:
         term.until("Private request")
         term.click("/accept")
@@ -356,4 +360,47 @@ def interactions(work, env, chat, url):
         term.click("关闭", last=True)
         term.until("输入消息")
         term.quit()
+    graphics_check(a, b, room, picture)
     print("PASS  compact sender groups, local timestamps, mouse, completion, URI and quoted drops, SIXEL negotiation and save", flush=True)
+
+
+def graphics_check(a, b, room, picture):
+    import base64
+    b("send-image", room, picture)
+    env = dict(a.env, CHAT_IMAGES="auto")
+    for key in ["TMUX", "TERM_PROGRAM", "LC_TERMINAL", "KONSOLE_VERSION"]:
+        env.pop(key, None)
+    # Respond to the multiplexed query in a different order from priority.
+    all_protocols = ("\x1b[?64;4c\x1b]1337;ReportCellSize=20;10;1\x07"
+                     "\x1b_Gi=31;OK\x1b\\\x1b_Gi=34,e=T,U=1;OK\x1b\\"
+                     "\x1b[6;20;10t\x1b[0n")
+    with contextlib.closing(Terminal(a, env=env, capabilities=all_protocols)) as term:
+        term.until("Image PNG 96×60")
+        term.until("live")
+        assert b"a=T,U=1,f=32" in term.raw and b"1337;File=" not in term.raw
+        chunks = re.findall(rb"\x1b_Gq=2,[^;]+;([a-zA-Z0-9+/=]+)\x1b\\", term.raw)
+        pixels = base64.b64decode(b"".join(chunks))
+        assert len(pixels) == 100 * 60 * 4
+        assert pixels[:4] == bytes([20, 180, 130, 255])
+        assert chr(0x10EEEE).encode() in term.raw
+        term.click("F4 images")
+        term.until("Image previews · iTerm2")
+        match = re.search(rb"\x1b]1337;File=inline=1;[^:]+:([a-zA-Z0-9+/=]+)\x07",term.raw)
+        assert match and base64.b64decode(match[1]).startswith(b"\x89PNG\r\n\x1a\n")
+        term.type("\x1bOS")
+        term.until("Image previews · Sixel")
+        assert re.search(rb"\x1bP[0-9;]*q.+?\x1b\\", term.raw, re.DOTALL)
+        term.type("/images\r")
+        term.until("Image previews · Unicode blocks")
+        term.type("\x1bOS")
+        term.until("Image previews · off")
+        assert "Image PNG" in term.until("Image PNG")
+        term.type("\x1bOS")
+        term.until("Image previews · Kitty")
+        term.quit()
+    with contextlib.closing(Terminal(a, env=env, capabilities="\x1b[0n")) as term:
+        term.until("Image PNG 96×60")
+        assert b"a=T," not in term.raw and b"1337;File=" not in term.raw
+        assert any(s.encode() in term.raw for s in "▀▄")
+        term.quit()
+    print("PASS  simultaneous protocol replies, Kitty RGBA and virtual placement, iTerm2 PNG, Sixel, blocks and text-only fallback", flush=True)

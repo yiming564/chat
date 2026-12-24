@@ -462,6 +462,7 @@ dependencies = [
  "ratatui",
  "ratatui-image",
  "rpassword",
+ "rustix 1.1.7",
  "shell-words",
  "time",
  "tokio",

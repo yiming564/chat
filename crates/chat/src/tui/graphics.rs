@@ -1,42 +1,217 @@
-//! Only render the bounded RGBA preview from an authenticated message.
-//! Cache the encoded protocol for one page. Never pass a file to the shell.
+//! Negotiate once, before Crossterm starts consuming stdin. Only terminal
+//! encoders see the bounded RGBA preview, never original attachment bytes.
 use super::session::Message;
+use crate::i18n::tr;
 use image::{DynamicImage, RgbaImage};
 use ratatui::layout::Size;
 use ratatui_image::{
-    Resize,
-    picker::{Picker, ProtocolType, cap_parser::QueryStdioOptions},
-    protocol::Protocol,
+    FontSize, Resize,
+    picker::{
+        ProtocolType::{self, Halfblocks, Iterm2, Kitty, Sixel},
+        cap_parser::{Parser, Response},
+    },
+    protocol::{self, Protocol},
 };
-use std::collections::BTreeMap;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use std::{
+    collections::BTreeMap,
+    env,
+    io::{self, Write},
+    time::{Duration, Instant},
+};
 
-pub fn detect() -> Option<Picker> {
-    let protocol = match std::env::var("CHAT_IMAGES").as_deref() {
-        Ok("off") => return None,
-        Ok("sixel") => ProtocolType::Sixel,
-        Ok("kitty") => ProtocolType::Kitty,
-        Ok("iterm2") => ProtocolType::Iterm2,
-        Ok("blocks") => ProtocolType::Halfblocks,
+#[derive(Default)]
+struct Capabilities {
+    kitty: bool,
+    iterm2: bool,
+    sixel: bool,
+    cell: Option<FontSize>,
+    // A terminal implementing the Kitty feature query can explicitly report
+    // a lack of support for Unicode placeholders even if a basic probe works.
+    placeholders: Option<bool>,
+}
+
+impl Capabilities {
+    fn ordered(&self) -> Vec<ProtocolType> {
+        let mut list = vec![];
+        if self.placeholders.unwrap_or(self.kitty) {
+            list.push(Kitty);
+        }
+        if self.iterm2 {
+            list.push(Iterm2);
+        }
+        if self.sixel {
+            list.push(Sixel);
+        }
+        list.push(Halfblocks);
+        list
+    }
+
+    fn parse(&mut self, data: &[u8]) {
+        let mut parser = Parser::new();
+        for &byte in data {
+            for response in parser.push(char::from(byte)) {
+                match response {
+                    Response::Kitty => self.kitty = true,
+                    Response::Sixel => self.sixel = true,
+                    Response::CellSize(Some((w, h))) => self.cell = cell(w, h),
+                    _ => {}
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(data);
+        for sequence in text.split('\x1b') {
+            if let Some(value) = sequence.strip_prefix("]1337;ReportCellSize=") {
+                let mut parts = value.trim_end_matches('\x07').split(';');
+                let number = |s: Option<&str>| s?.parse::<f32>().ok().map(|n| n.round() as u16);
+                if let (Some(h), Some(w)) = (number(parts.next()), number(parts.next()))
+                    && let Some(size) = cell(w, h)
+                {
+                    self.iterm2 = true;
+                    self.cell = Some(size);
+                }
+            }
+            if let Some(fields) = sequence
+                .strip_prefix("_Gi=34,")
+                .and_then(|s| s.strip_suffix(";OK"))
+                && fields.split(',').any(|field| field == "e=T")
+            {
+                self.placeholders = Some(fields.split(',').any(|field| field == "U=1"));
+            }
+        }
+    }
+}
+
+fn cell(width: u16, height: u16) -> Option<FontSize> {
+    ((1..=128).contains(&width) && (1..=256).contains(&height))
+        .then_some(FontSize::new(width, height))
+}
+
+fn query(tmux: bool) -> io::Result<Vec<u8>> {
+    // Ask for Kitty graphics, virtual placements, iTerm2, device attributes
+    // (including Sixel) and cell size. A status report terminates the batch.
+    let (start, esc, end) = Parser::tmux_start_escape_end(tmux);
+    let request = format!(
+        "{start}{esc}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA{esc}\\\
+        {esc}_Ga=q,i=34,e=T,U=1{esc}\\\
+        {esc}]1337;ReportCellSize\x07{esc}[c{esc}[16t{esc}[5n{end}"
+    );
+    let mut out = io::stdout().lock();
+    out.write_all(request.as_bytes())?;
+    out.flush()?;
+    let input = io::stdin();
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut data = Vec::new();
+    let mut buf = [0u8; 512];
+    while data.len() < 8192 && !data.ends_with(b"\x1b[0n") {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let wait = Timespec {
+            tv_sec: 0,
+            tv_nsec: left.subsec_nanos().into(),
+        };
+        if poll(&mut [PollFd::new(&input, PollFlags::IN)], Some(&wait))? == 0 {
+            break;
+        }
+        let n = rustix::io::read(&input, &mut buf[..])?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    Ok(data)
+}
+
+#[derive(Clone)]
+pub struct Display {
+    order: Vec<ProtocolType>,
+    cell: FontSize,
+    tmux: bool,
+}
+
+pub fn detect() -> Option<Display> {
+    let mode = env::var("CHAT_IMAGES").unwrap_or_default();
+    if mode == "off" {
+        return None;
+    }
+    let term = env::var("TERM").unwrap_or_default();
+    let program = env::var("TERM_PROGRAM").unwrap_or_default();
+    let tmux = term.starts_with("tmux") || program == "tmux" || env::var_os("TMUX").is_some();
+    let mut caps = Capabilities::default();
+    let order = match mode.as_str() {
+        "blocks" => vec![Halfblocks],
+        "sixel" => vec![Sixel, Halfblocks],
+        "kitty" => vec![Kitty, Halfblocks],
+        "iterm2" => vec![Iterm2, Halfblocks],
         _ => {
-            // Must own stdin exclusively until capability negotiation ends.
-            let options = QueryStdioOptions {
-                timeout_ms: 500,
-                ..Default::default()
-            };
-            return Some(
-                Picker::from_query_stdio_with_options(options)
-                    .unwrap_or_else(|_| Picker::halfblocks()),
-            );
+            if term == "dumb" {
+                return None;
+            }
+            if let Ok(bytes) = query(tmux) {
+                caps.parse(&bytes);
+            }
+            // Environment hints are unreliable across multiplexers. Never
+            // change a user's passthrough settings to force a positive probe.
+            if !tmux {
+                caps.kitty |= term == "xterm-kitty";
+                caps.iterm2 |= matches!(
+                    program.as_str(),
+                    "iTerm.app"
+                        | "iTerm2"
+                        | "WezTerm"
+                        | "mintty"
+                        | "vscode"
+                        | "Tabby"
+                        | "rio"
+                        | "WarpTerminal"
+                ) || env::var("LC_TERMINAL").is_ok_and(|s| s.starts_with("iTerm"));
+                // These terminals may advertise a partial Kitty implementation.
+                if (program == "WezTerm" || env::var_os("KONSOLE_VERSION").is_some())
+                    && caps.placeholders.is_none()
+                {
+                    caps.kitty = false;
+                }
+            }
+            caps.ordered()
         }
     };
-    let mut picker = Picker::halfblocks();
-    picker.set_protocol_type(protocol);
-    Some(picker)
+    let cell = caps
+        .cell
+        .or_else(|| {
+            let win = crossterm::terminal::window_size().ok()?;
+            cell(
+                win.width.checked_div(win.columns)?,
+                win.height.checked_div(win.rows)?,
+            )
+        })
+        .unwrap_or(FontSize::new(10, 20));
+    Some(Display { order, cell, tmux })
+}
+
+fn encode(kind: ProtocolType, img: DynamicImage, size: Size, tmux: bool) -> Option<Protocol> {
+    Some(match kind {
+        Kitty => {
+            let id = u32::from_be_bytes(chat_protocol::crypto::random()).max(1);
+            Protocol::Kitty(protocol::kitty::Kitty::new(img, size, id, tmux, false, false).ok()?)
+        }
+        Iterm2 => Protocol::ITerm2(protocol::iterm2::Iterm2::new(img, size, tmux).ok()?),
+        Sixel => Protocol::Sixel(protocol::sixel::Sixel::new(img, size, tmux).ok()?),
+        Halfblocks => Protocol::Halfblocks(protocol::halfblocks::Halfblocks::new(img, size).ok()?),
+    })
+}
+
+fn fallback<T>(
+    candidates: &[ProtocolType],
+    encode: impl FnMut(ProtocolType) -> Option<T>,
+) -> Option<T> {
+    candidates.iter().copied().find_map(encode)
 }
 
 #[derive(Default)]
 pub struct Graphics {
-    pub picker: Option<Picker>,
+    pub display: Option<Display>,
+    first: usize,
     size: Size,
     cache: BTreeMap<u64, Option<Protocol>>,
 }
@@ -46,31 +221,81 @@ impl Graphics {
         self.cache.get(&position).and_then(Option::as_ref)
     }
 
+    pub fn cycle(&mut self) -> &'static str {
+        let Some(display) = &self.display else {
+            return tr("off", "关闭");
+        };
+        self.cache.clear();
+        self.first = (self.first + 1) % (display.order.len() + 1);
+        match display.order.get(self.first) {
+            Some(Kitty) => "Kitty",
+            Some(Iterm2) => "iTerm2",
+            Some(Sixel) => "Sixel",
+            Some(Halfblocks) => tr("Unicode blocks", "Unicode 色块"),
+            None => tr("off", "关闭"),
+        }
+    }
+
     pub fn layout(&mut self, messages: &[Message], size: Size) {
-        let Some(picker) = &self.picker else { return };
+        let Some(display) = &self.display else { return };
+        let choices = &display.order[self.first..];
         if size != self.size {
             self.size = size;
             self.cache.clear();
         }
-        if size.width == 0 || size.height == 0 {
+        if choices.is_empty() || size.width == 0 || size.height == 0 {
             return;
         }
         self.cache
             .retain(|position, _| messages.iter().any(|m| m.position == *position));
         for m in messages {
-            let Some(preview) = &m.preview else { continue };
+            let Some(preview) = &m.preview else {
+                continue;
+            };
             self.cache.entry(m.position).or_insert_with(|| {
                 let pixels =
                     RgbaImage::from_raw(preview.columns, preview.rows, preview.pixels.to_vec())?;
                 let image = DynamicImage::ImageRgba8(pixels);
-                picker
-                    .new_protocol(
-                        image,
-                        size,
-                        Resize::Fit(Some(image::imageops::FilterType::Triangle)),
-                    )
-                    .ok()
+                let fit = Resize::Fit(Some(image::imageops::FilterType::Triangle));
+                let target = fit.size_for(&image, display.cell, size);
+                let resized = fit.resize(&image, display.cell, target, None);
+                fallback(choices, |kind| {
+                    encode(kind, resized.clone(), target, display.tmux)
+                })
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preference_is_independent_of_reply_order() {
+        let mut caps = Capabilities::default();
+        caps.parse(b"\x1b[?64;4c\x1b]1337;ReportCellSize=17.50;8.00;2.0\x07\x1b_Gi=31;OK\x1b\\");
+        assert_eq!(caps.ordered(), [Kitty, Iterm2, Sixel, Halfblocks]);
+        assert_eq!(caps.cell.unwrap().height, 18);
+        caps.parse(b"\x1b_Gi=34,e=T;OK\x1b\\");
+        assert_eq!(caps.ordered(), [Iterm2, Sixel, Halfblocks]);
+        caps.parse(b"\x1b_Gi=34,e=T,U=1;OK\x1b\\");
+        assert_eq!(caps.ordered()[0], Kitty);
+        assert_eq!(Capabilities::default().ordered(), [Halfblocks]);
+    }
+
+    #[test]
+    fn failed_encoder_continues_down_the_negotiated_list() {
+        let choices = [Kitty, Iterm2, Sixel, Halfblocks];
+        let mut attempted = vec![];
+        assert_eq!(
+            fallback(&choices, |p| {
+                attempted.push(p);
+                (p == Sixel).then_some(p)
+            }),
+            Some(Sixel)
+        );
+        assert_eq!(attempted, [Kitty, Iterm2, Sixel]);
+        assert_eq!(fallback::<()>(&choices, |_| None), None);
     }
 }

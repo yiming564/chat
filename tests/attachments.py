@@ -16,8 +16,10 @@ def png():
     def chunk(kind, data):
         return (struct.pack(">I", len(data)) + kind + data
                 + struct.pack(">I", zlib.crc32(kind + data)))
-    rows = b"".join(b"\0" + bytes([20, 180, 130] * 48 + [240, 195, 75] * 48)
-                    for _ in range(60))
+    # Vary both axes, so the block renderer also needs half-height cells.
+    top, bottom = [20, 180, 130], [240, 195, 75]
+    rows = b"".join(b"\0" + bytes(left * 48 + right * 48)
+                    for left, right in [(top, bottom), (bottom, top)] for _ in range(30))
     return (b"\x89PNG\r\n\x1a\n"
             + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 60, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))

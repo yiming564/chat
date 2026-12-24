@@ -33,6 +33,8 @@ Let people register, sign in, navigate and share files without leaving the termi
 | Compact history | Checked timestamps, a half-hour time zone, a local midnight boundary, consecutive senders, a blank row between authors, scrolling and narrow layouts. |
 | Cover | Captured the 96×22 Ratatui grid using uniform-scale DejaVu Sans Mono outlines. Inspected Chromium at 375, 830, 1,000 and 1,600 pixels and Firefox at 830 pixels. |
 | Workspace | Strict Clippy and 32 regular Rust tests passed. The live capacity test is separate. |
+| [Graphics negotiation](../adrs/0008-terminal-interaction.md) | With all protocols advertised, verified the Kitty RGBA data and virtual placement, iTerm2 PNG, Sixel, Unicode half-blocks, text-only and F4. The pseudo-terminal cannot certify the appearance on a physical display. |
+| Deployment | Passed isolated Docker, NGINX HTTPS/WSS, PostgreSQL dump and restore, Compose recreation and staged systemd checks. |
 
 ## Handoff
 

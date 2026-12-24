@@ -20,12 +20,13 @@ image.workspace = true
 ratatui.workspace = true
 ratatui-image.workspace = true
 shell-words.workspace = true
-url.workspace = true
 rpassword.workspace = true
+rustix.workspace = true
 time.workspace = true
 tokio.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

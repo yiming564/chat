@@ -33,6 +33,8 @@
 | 紧凑消息列表 | 检查逐条时间、半小时时区、本地午夜、连续发送者、不同发送者之间的空行、滚动和窄窗口。 |
 | 封面 | 用等比的 DejaVu Sans Mono 轮廓记录 96×22 的 Ratatui 网格。在 Chromium 中检查了 375、830、1,000、1,600 像素宽度，在 Firefox 中检查了 830 像素宽度。 |
 | 工作区 | 严格 Clippy 和 32 项常规 Rust 测试通过。实际容量测试单独运行。 |
+| [图形协商](../adrs/0008-terminal-interaction.md) | 同时声明全部协议，验证 Kitty RGBA 数据及虚拟占位、iTerm2 PNG、Sixel、Unicode 半块、纯文字及 F4 切换。伪终端不能证明实体终端的最终视觉效果。 |
+| 部署 | 通过隔离 Docker、NGINX HTTPS/WSS、PostgreSQL 转储恢复、Compose 重建及临时 systemd 单元检查。 |
 
 ## 交接
 

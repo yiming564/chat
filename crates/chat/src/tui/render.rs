@@ -654,6 +654,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             (tr(" Tab rooms  ", " Tab 房间  "), Action::NextRoom),
             (tr(" F2 accounts  ", " F2 账号  "), Action::Lock),
             (tr(" F3 details  ", " F3 详情  "), Action::Latest),
+            (tr(" F4 images  ", " F4 图片  "), Action::Images),
         ] {
             let w = label.width() as u16;
             if x + w <= area.right() {

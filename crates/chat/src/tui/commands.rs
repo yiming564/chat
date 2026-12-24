@@ -134,6 +134,12 @@ commands![
         "Show keyboard and mouse controls",
         "查看键盘和鼠标操作"
     ),
+    (
+        "/images",
+        "",
+        "Cycle image renderers (F4)",
+        "切换图片显示协议（F4）"
+    ),
     ("/quit", "", "Close this session", "退出客户端"),
 ];
 

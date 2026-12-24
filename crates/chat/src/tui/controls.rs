@@ -11,6 +11,7 @@ pub enum Action {
     Room(Id),
     Details(u64),
     Latest,
+    Images,
     Complete(usize),
     Editor,
     Command(&'static str),
@@ -236,6 +237,11 @@ impl Ui {
         if self.editor.text.starts_with('/') {
             match text {
                 "/quit" => return true,
+                "/images" => {
+                    self.editor = Editor::default();
+                    self.images();
+                    return false;
+                }
                 "/accounts" | "/lock" => {
                     self.lock = true;
                     return true;
@@ -317,6 +323,11 @@ impl Ui {
         }
     }
 
+    fn images(&mut self) {
+        let name = self.graphics.cycle();
+        self.notice = Some(trf!("Image previews · {name}", "图片预览 · {name}"));
+    }
+
     fn panel_key(&mut self, key: KeyCode) -> bool {
         let amount = self.height.saturating_sub(1).clamp(1, 20);
         match key {
@@ -354,6 +365,7 @@ impl Ui {
         match key.code {
             KeyCode::F(1) => self.open(Panel::help()),
             KeyCode::F(3) => self.show_details(None),
+            KeyCode::F(4) => self.images(),
             KeyCode::Esc if n > 0 => self.controls.dismissed = true,
             KeyCode::Esc => {
                 self.editor = Editor::default();
@@ -429,6 +441,7 @@ impl Ui {
                     ),
                     Action::Details(pos) => self.show_details(Some(pos)),
                     Action::Latest => self.show_details(None),
+                    Action::Images => self.images(),
                     Action::Complete(index) => self.complete(index),
                     Action::Editor => self
                         .editor

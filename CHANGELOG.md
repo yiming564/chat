@@ -11,7 +11,7 @@
 - Independent per-server, per-username profiles with `chat accounts`, `chat login` and `--account`.
 - End-to-end encrypted file and image messages, resumable 2 MiB uploads and verified downloads. The default attachment limit is 1 GiB.
 - In-terminal email registration, login and account selection. The CLI and TUI follow the terminal locale with English and Simplified Chinese translations.
-- Slash command completion, mouse navigation, confirmed file drops and inline previews via Sixel, Kitty, iTerm2 or Unicode blocks.
+- Slash command completion, mouse navigation, confirmed file drops and inline previews with automatic Kitty, iTerm2, Sixel and Unicode fallback. Press F4 to switch renderers.
 
 ### Changed
 

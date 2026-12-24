@@ -12,9 +12,10 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0002 — Account and device trust](0002-device-trust.md) | 0.1.0 | [0006](0006-registration-and-login.md) |
 | [0003 — Hybrid messaging suite and archive](0003-hybrid-messaging.md) | 0.1.0 | |
 | [0004 — Membership and delivery](0004-membership-and-delivery.md) | 0.1.0 | |
-| [0005 — Service and terminal stack](0005-service-and-terminal.md) | 0.1.0 | |
+| [0005 — Service and terminal stack](0005-service-and-terminal.md) | 0.1.0 | [0008](0008-terminal-interaction.md) |
 | [0006 — Email registration and password login](0006-registration-and-login.md) | Unreleased | |
 | [0007 — Encrypted attachments](0007-encrypted-attachments.md) | Unreleased | |
+| [0008 — Localized terminal and image negotiation](0008-terminal-interaction.md) | Unreleased | |
 
 ## Recording a decision
 

@@ -224,10 +224,10 @@ async fn interact(
     terminal: &mut ratatui::DefaultTerminal,
     input: &mut EventStream,
     mut client: Client,
-    picker: Option<ratatui_image::picker::Picker>,
+    display: Option<graphics::Display>,
 ) -> Result<bool> {
     let mut ui = Ui::new(View::capture(&mut client, Focus::default())?);
-    ui.graphics.picker = picker;
+    ui.graphics.display = display;
     let mut progress = client.transfers();
     let mut hints = client.api().notifications();
     let (jobs, receiver) = mpsc::channel(1);
@@ -287,15 +287,15 @@ pub async fn run(
         password_file,
     };
     let result = async {
-        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let picker = graphics::detect();
+        let display = graphics::detect();
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
         let mut input = EventStream::new();
         tokio::select! {
             result = async {
                 let mut first = true;
                 while let Some(client)=auth::sign_in(&mut terminal, &mut input, &config, first).await? {
-                    if !interact(&mut terminal, &mut input, client, picker.clone()).await? { break; }
+                    if !interact(&mut terminal, &mut input, client, display.clone()).await? { break; }
                     first = false;
                 }
                 Ok(())
