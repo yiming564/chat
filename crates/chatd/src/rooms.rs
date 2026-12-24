@@ -19,10 +19,15 @@ pub async fn locked(tx: &mut Tx<'_>, id: Id) -> Result<Room> {
 
 impl App {
     pub async fn rooms(&self, s: Session, after: Option<Id>) -> Result<Vec<RoomPage>> {
-        let rows:Vec<(Uuid,i64,Vec<u8>)>=sqlx::query_as(
-            "SELECT room,through_revision,head FROM room_access WHERE account=$1 AND ($2::uuid IS NULL OR room>$2)
-             ORDER BY room LIMIT 128")
-            .bind(s.user.uuid()).bind(after.map(Id::uuid)).fetch_all(&self.db).await?;
+        let rows: Vec<(Uuid, i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT room,through_revision,head FROM room_access WHERE account=$1
+             AND ($2::uuid IS NULL OR room>$2) ORDER BY room LIMIT $3",
+        )
+        .bind(s.user.uuid())
+        .bind(after.map(Id::uuid))
+        .bind(MAX_PAGE as i64)
+        .fetch_all(&self.db)
+        .await?;
         rows.into_iter()
             .map(|(room, revision, bytes)| {
                 let digest: [u8; 64] = bytes.as_slice().try_into()?;
@@ -39,11 +44,12 @@ impl App {
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT e.event FROM room_access a JOIN room_events e ON e.room=a.room
              WHERE a.account=$1 AND a.room=$2 AND e.revision>$3 AND e.revision<=a.through_revision
-             ORDER BY e.revision LIMIT 128",
+             ORDER BY e.revision LIMIT $4",
         )
         .bind(s.user.uuid())
         .bind(room.uuid())
         .bind(i64::try_from(after)?)
+        .bind(MAX_PAGE as i64)
         .fetch_all(&self.db)
         .await?;
         rows.iter().map(|raw| unpack(raw)).collect()
@@ -61,11 +67,19 @@ impl App {
         } else {
             None
         };
+        let mut viewers = BTreeSet::new();
         if let Some(prior) = &current {
             if prior.head == hash("room-head", &event) {
                 return Ok(prior.id);
             }
             ensure!(e.previous == Some(prior.head), conflict("room changed"));
+            viewers.extend(
+                prior
+                    .members
+                    .keys()
+                    .chain(prior.invitations.keys())
+                    .copied(),
+            );
         }
         let (bytes, head): (Vec<u8>, Vec<u8>) =
             sqlx::query_as("SELECT identity,head FROM accounts WHERE id=$1 FOR UPDATE")
@@ -76,7 +90,7 @@ impl App {
         let device = s.lock(&mut tx).await?;
         event.verify("room-event", &device.key)?;
         let actor: Identity = unpack(&bytes)?;
-        let next = Room::transition(current.as_ref(), &event, Target::from(&actor))?;
+        let next = Room::transition(current, &event, Target::from(&actor))?;
         if let Action::Direct(target) | Action::Invite(target) = &e.action {
             let bytes: Option<Vec<u8>> = sqlx::query_scalar(
                 "SELECT identity FROM accounts WHERE id=$1 AND vault IS NOT NULL",
@@ -89,7 +103,7 @@ impl App {
                 conflict("recipient identity changed")
             );
         }
-        if current.is_none() {
+        if e.previous.is_none() {
             let pair = match &e.action {
                 Action::Direct(target) => {
                     Some((s.user.min(target.id).uuid(), s.user.max(target.id).uuid()))
@@ -129,11 +143,8 @@ impl App {
                 .execute(&mut *tx)
                 .await?;
         }
-        let mut viewers = BTreeSet::new();
-        for room in current.iter().chain(std::iter::once(&next)) {
-            viewers.extend(room.members.keys().copied());
-            viewers.extend(room.invitations.keys().copied());
-        }
+        // People removed by the transition also receive its final revision.
+        viewers.extend(next.members.keys().chain(next.invitations.keys()).copied());
         let ids: Vec<Uuid> = viewers.iter().map(|v| v.uuid()).collect();
         let revision = i64::try_from(next.revision)?;
         sqlx::query("INSERT INTO room_events(room,revision,head,event) VALUES($1,$2,$3,$4)")

@@ -397,8 +397,12 @@ async fn start(mut opts: Options) -> Result<()> {
         }
         _ => {}
     }
-    let info = select_profile(&root, opts.server.as_deref(), opts.account.as_deref())?
-        .context("no local account. Run chat register or chat login USER")?;
+    let info = select_profile(
+        &profiles(&root)?,
+        opts.server.as_deref(),
+        opts.account.as_deref(),
+    )?
+    .context("no local account. Run chat register or chat login USER")?;
     if let Command::Logout { yes } = command {
         let handle = format!("@{}", info.username);
         if !yes {
@@ -549,7 +553,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             } else {
                 FileKind::Auto
             };
-            println!("{}", c.send_file_reply(room, &path, kind, reply_to).await?);
+            println!("{}", c.send_file(room, &path, kind, reply_to).await?);
         }
         Command::SendImage {
             room,
@@ -558,8 +562,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
         } => {
             println!(
                 "{}",
-                c.send_file_reply(room, &path, FileKind::Image, reply_to)
-                    .await?
+                c.send_file(room, &path, FileKind::Image, reply_to).await?
             )
         }
         Command::Download {

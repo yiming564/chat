@@ -190,11 +190,7 @@ impl Client {
         self.progress.subscribe()
     }
 
-    pub async fn send_file(&mut self, room: Id, path: &Path, kind: FileKind) -> Result<Id> {
-        self.send_file_reply(room, path, kind, None).await
-    }
-
-    pub async fn send_file_reply(
+    pub async fn send_file(
         &mut self,
         room: Id,
         path: &Path,

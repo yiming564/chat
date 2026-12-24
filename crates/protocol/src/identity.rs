@@ -395,10 +395,7 @@ impl Directory {
     }
 
     pub fn head(&self) -> Result<Hash> {
-        self.log
-            .last()
-            .map(Record::digest)
-            .ok_or_else(|| anyhow!("empty account directory"))
+        Ok(self.latest()?.digest())
     }
 
     pub fn latest(&self) -> Result<&Record> {
@@ -437,9 +434,12 @@ impl Directory {
         key: &SigningKey,
         old: Option<&KemKey>,
     ) -> Result<(Record, Vec<Part<Grant>>, KemKey)> {
-        let mut roster = self.verify()?;
-        let previous = roster.head;
+        let mut verified = self.verify()?;
+        let previous = verified.head;
         let identity = hash("identity", &self.identity);
+        // Project the change to build the grants, then verify the new signed
+        // record against the same validated prefix.
+        let mut roster = verified.clone();
         roster.apply(&change, signer)?;
         let secret = KemKey::random();
         let archive = secret.public()?;
@@ -476,7 +476,7 @@ impl Directory {
             },
             key,
         )?;
-        self.verify()?.verify_next(&self.identity, &record)?;
+        verified.verify_next(&self.identity, &record)?;
         Ok((record, parts, secret))
     }
 

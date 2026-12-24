@@ -172,7 +172,8 @@ impl Form {
             form.focus = 2;
         }
         if !form.profiles.is_empty() {
-            if first && let Ok(Some(p)) = select_profile(opts.root, opts.server, opts.account) {
+            if first && let Ok(Some(p)) = select_profile(&form.profiles, opts.server, opts.account)
+            {
                 form.use_profile(&p);
             } else if !first || opts.account.is_none() || opts.server.is_none() {
                 form.change(Screen::Accounts);
@@ -758,7 +759,7 @@ pub(super) async fn sign_in(
 ) -> Result<Option<Client>> {
     if first
         && let Some(path) = config.password_file
-        && let Some(p) = select_profile(config.root, config.server, config.account)?
+        && let Some(p) = select_profile(&profiles(config.root)?, config.server, config.account)?
     {
         let password = crate::secret(Some(path), "", false)?;
         return Ok(Some(

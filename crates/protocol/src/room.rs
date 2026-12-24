@@ -2,7 +2,7 @@
 use crate::{Hash, Id, MAX_MEMBERS, crypto::*, identity::*, label};
 use anyhow::{Result, ensure};
 use minicbor::{Decode, Encode};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Target {
@@ -92,12 +92,15 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn recipients(&self) -> BTreeMap<Id, Hash> {
-        let mut all = self.members.clone();
-        if self.kind == RoomType::Direct {
-            all.extend(&self.invitations);
+    pub fn recipients(&self) -> Cow<'_, BTreeMap<Id, Hash>> {
+        // Only a pending private request routes to an invited account.
+        // Groups can reuse the ordered membership map even at capacity.
+        if self.kind != RoomType::Direct || self.invitations.is_empty() {
+            return Cow::Borrowed(&self.members);
         }
-        all
+        let mut all = self.members.clone();
+        all.extend(&self.invitations);
+        Cow::Owned(all)
     }
     pub fn can_send(&self, user: Id) -> bool {
         !self.closed && self.members.contains_key(&user)
@@ -107,11 +110,7 @@ impl Room {
     }
 
     /// Validate a historical event against an already verified account log.
-    pub fn apply(
-        previous: Option<&Self>,
-        event: &RoomEvent,
-        directory: &Directory,
-    ) -> Result<Self> {
+    pub fn apply(previous: Option<Self>, event: &RoomEvent, directory: &Directory) -> Result<Self> {
         let actor = &event.body.actor;
         ensure!(directory.identity.id == actor.user, "wrong room actor");
         let roster = directory.at(actor.head)?;
@@ -119,16 +118,16 @@ impl Room {
         Self::transition(previous, event, Target::from(&directory.identity))
     }
 
-    pub fn transition(previous: Option<&Self>, event: &RoomEvent, actor: Target) -> Result<Self> {
+    pub fn transition(previous: Option<Self>, event: &RoomEvent, actor: Target) -> Result<Self> {
         let body = &event.body;
         let user = body.actor.user;
         ensure!(actor.id == user, "wrong signer");
         let head = hash("room-head", event);
         ensure!(
-            body.previous == previous.map(|p| p.head),
+            body.previous == previous.as_ref().map(|p| p.head),
             "stale room state"
         );
-        let Some(prior) = previous else {
+        let Some(mut next) = previous else {
             let (kind, title, invitations) = match &body.action {
                 Action::Direct(target) => {
                     ensure!(
@@ -160,15 +159,14 @@ impl Room {
             });
         };
         ensure!(
-            !prior.closed && body.room == prior.id,
+            !next.closed && body.room == next.id,
             "room closed or replaced"
         );
         ensure!(
-            prior.members.get(&user).or(prior.invitations.get(&user)) == Some(&actor.identity),
+            next.members.get(&user).or(next.invitations.get(&user)) == Some(&actor.identity),
             "actor is not in the room"
         );
-        let mut next = prior.clone();
-        let owner = prior.kind == RoomType::Group && prior.owner == user;
+        let owner = next.kind == RoomType::Group && next.owner == user;
         match &body.action {
             Action::Accept => {
                 let digest = next
@@ -178,14 +176,14 @@ impl Room {
                 ensure!(next.members.len() < MAX_MEMBERS, "room is full");
                 next.members.insert(user, digest);
             }
-            Action::Block if prior.kind == RoomType::Direct => {
+            Action::Block if next.kind == RoomType::Direct => {
                 next.closed = true;
             }
-            Action::Decline if prior.kind == RoomType::Group => {
+            Action::Decline if next.kind == RoomType::Group => {
                 ensure!(next.invitations.remove(&user).is_some(), "no invitation");
             }
             Action::Invite(target) if owner => {
-                ensure!(!prior.visible(target.id), "account already in room");
+                ensure!(!next.visible(target.id), "account already in room");
                 ensure!(
                     next.members.len() + next.invitations.len() < MAX_MEMBERS,
                     "room is full"
@@ -198,7 +196,7 @@ impl Room {
                     "unknown member"
                 );
             }
-            Action::Leave if prior.kind == RoomType::Group && !owner => {
+            Action::Leave if next.kind == RoomType::Group && !owner => {
                 ensure!(next.members.remove(&user).is_some(), "not a member");
             }
             Action::Transfer(id) if owner => {
@@ -215,7 +213,7 @@ impl Room {
             }
             _ => anyhow::bail!("operation not allowed in this room"),
         }
-        next.revision = prior
+        next.revision = next
             .revision
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("revision overflow"))?;
@@ -240,7 +238,7 @@ mod tests {
             action,
         };
         Room::transition(
-            Some(state),
+            Some(state.clone()),
             &Signed::new("room-event", event, key)?,
             actor.clone(),
         )

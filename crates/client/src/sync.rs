@@ -56,19 +56,20 @@ impl Client {
             .values()
             .filter(|view| view.room.kind == RoomType::Direct && !view.room.closed)
         {
-            visible.extend(view.room.recipients().into_keys());
+            visible.extend(view.room.recipients().keys().copied());
         }
-        self.refresh_profiles(visible).await?;
         loop {
             let deliveries: Vec<Delivery> = self.api.call(Call::Pull(self.state.cursor)).await?;
             if deliveries.is_empty() {
                 break;
             }
             for delivery in deliveries {
-                self.receive(delivery).await?;
+                // Refresh speakers in busy groups without querying every member on each tick.
+                visible.insert(self.receive(delivery).await?);
             }
             self.save()?;
         }
+        self.refresh_profiles(visible).await?;
         Ok((self.state.cursor - before) as usize)
     }
 
@@ -129,9 +130,12 @@ impl Client {
                         continue;
                     }
                 }
-                let mut view = old.cloned();
-                while view.as_ref().map_or(0, |v| v.room.revision) < row.revision {
-                    let since = view.as_ref().map_or(0, |v| v.room.revision);
+                // Stage only new events. Move the working room through each
+                // transition and keep the previous signed log intact on error.
+                let mut room = old.map(|v| v.room.clone());
+                let mut staged = Vec::new();
+                while room.as_ref().is_none_or(|r| r.revision < row.revision) {
+                    let since = room.as_ref().map_or(0, |r| r.revision);
                     let events: Vec<RoomEvent> = self.api.call(Call::Events(row.id, since)).await?;
                     ensure!(
                         !events.is_empty() && events.len() <= MAX_PAGE,
@@ -162,28 +166,33 @@ impl Client {
                             );
                         }
                         let actor = &self.contact(signed.body.actor.user)?.directory;
-                        let next = Room::apply(view.as_ref().map(|v| &v.room), &signed, actor)?;
-                        if let Some(v) = view.as_mut() {
-                            v.room = next;
-                            v.events.push(signed);
-                        } else {
-                            view = Some(Conversation {
-                                room: next,
-                                events: vec![signed],
-                                read: 0,
-                            });
-                        }
-                        if view
-                            .as_ref()
-                            .is_some_and(|v| v.room.revision == row.revision)
-                        {
+                        let next = Room::apply(room, &signed, actor)?;
+                        let done = next.revision == row.revision;
+                        staged.push(signed);
+                        room = Some(next);
+                        if done {
                             break;
                         }
                     }
                 }
-                let next = view.context("missing room")?;
-                ensure!(next.room.head == row.head, "inconsistent room head");
-                self.state.rooms.insert(row.id, next);
+                let room = room.context("missing room")?;
+                ensure!(
+                    room.revision == row.revision && room.head == row.head,
+                    "inconsistent room head"
+                );
+                if let Some(view) = self.state.rooms.get_mut(&row.id) {
+                    view.room = room;
+                    view.events.extend(staged);
+                } else {
+                    self.state.rooms.insert(
+                        row.id,
+                        Conversation {
+                            room,
+                            events: staged,
+                            read: 0,
+                        },
+                    );
+                }
                 self.state.senders.remove(&row.id);
                 changed = true;
             }
@@ -207,7 +216,7 @@ impl Client {
         let mut prior = None;
         for event in &view.events {
             let identity = &self.contact(event.body.actor.user)?.directory.identity;
-            let next = Room::transition(prior.as_ref(), event, Target::from(identity))?;
+            let next = Room::transition(prior, event, Target::from(identity))?;
             if next.head == head {
                 return Ok(next);
             }
@@ -216,7 +225,7 @@ impl Client {
         anyhow::bail!("room revision unavailable. Synchronize again")
     }
 
-    async fn receive(&mut self, delivery: Delivery) -> Result<()> {
+    async fn receive(&mut self, delivery: Delivery) -> Result<Id> {
         ensure!(
             self.state.cursor.checked_add(1) == Some(delivery.position),
             "non-contiguous inbox"
@@ -235,10 +244,13 @@ impl Client {
             let materials: Materials = self.api.call(Call::Materials(period)).await?;
             let b = &materials.certificate.body.binding;
             ensure!(b.id == period, "wrong period certificate");
-            if self.historical_room(b.room, b.room_head).is_err() {
-                self.refresh_rooms().await?;
-            }
-            let room = self.historical_room(b.room, b.room_head)?;
+            let room = match self.historical_room(b.room, b.room_head) {
+                Ok(room) => room,
+                Err(_) => {
+                    self.refresh_rooms().await?;
+                    self.historical_room(b.room, b.room_head)?
+                }
+            };
             ensure!(
                 room.kind != RoomType::Direct
                     || self.room(b.room)?.members.contains_key(&self.user()),
@@ -276,10 +288,12 @@ impl Client {
                 let Parcel::Live(control) = part.value else {
                     anyhow::bail!("invalid live control")
                 };
-                let mut pairs = self.state.sessions.clone();
-                let mut prekeys = self.state.prekeys.clone();
-                let secret = pairs.receive(&b.channel(self.device()), &control, &mut prekeys)?;
-                staged = Some((pairs, prekeys));
+                let (secret, update) = self.state.sessions.prepare_receive(
+                    &b.channel(self.device()),
+                    &control,
+                    &self.state.prekeys,
+                )?;
+                staged = Some(update);
                 Some(secret)
             } else {
                 ensure!(materials.live.is_none(), "unexpected live material");
@@ -296,12 +310,8 @@ impl Client {
                 live,
             )?
         };
-        let content = receiver.decrypt(&packet)?;
+        let Opened { content, reply_to } = receiver.decrypt(&packet)?;
         let binding = &receiver.certificate.body.binding;
-        let (reply_to, content) = match content.reply()? {
-            Some((id, inner)) => (Some(id), inner),
-            None => (None, content),
-        };
         let line = Line {
             id: packet.body.header.id,
             room: binding.room,
@@ -312,9 +322,8 @@ impl Client {
             reply_to,
         };
         self.record(&line)?;
-        if let Some((pairs, prekeys)) = staged {
-            self.state.sessions = pairs;
-            self.state.prekeys = prekeys;
+        if let Some(update) = staged {
+            update.commit(&mut self.state.sessions, &mut self.state.prekeys);
         }
         if packet.body.header.index == 0 {
             self.state.receivers.retain(|_, r| {
@@ -324,7 +333,7 @@ impl Client {
         }
         self.state.receivers.insert(period, receiver);
         self.state.cursor = line.position;
-        Ok(())
+        Ok(line.user)
     }
 
     fn record(&mut self, line: &Line) -> Result<()> {
@@ -369,7 +378,7 @@ impl Client {
         };
         let event = Signed::new("room-event", body, &self.state.keys.key)?;
         Room::apply(
-            room.map(|id| self.room(id)).transpose()?,
+            room.map(|id| self.room(id).cloned()).transpose()?,
             &event,
             &self.me()?.directory,
         )?;

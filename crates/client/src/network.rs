@@ -365,7 +365,10 @@ impl Api {
                 if started.elapsed().as_secs() > 10 {
                     delay = 1;
                 }
-                sleep(Duration::from_secs(delay)).await;
+                tokio::select! {
+                    _ = tx.closed() => return,
+                    _ = sleep(Duration::from_secs(delay)) => {}
+                }
                 delay = (delay * 2).min(30);
             }
         });

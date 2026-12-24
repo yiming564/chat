@@ -17,19 +17,20 @@ impl Client {
             created: now(),
         };
         let mut distribution = Distribution::new(binding);
-        let mut sessions = self.state.sessions.clone();
         let mut devices = Vec::new();
-        for (user, identity) in room.recipients() {
+        for (&user, &identity) in room.recipients().iter() {
             let directory = &self.contact(user)?.directory;
             ensure!(
                 hash("identity", &directory.identity) == identity,
                 "roster identity mismatch"
             );
-            let active = directory.at(directory.head()?)?.active;
+            let head = directory.head()?;
+            let active = directory.at(head)?.active;
             ensure!(!active.is_empty(), "room member has no receiving device");
-            distribution.add_account(user, directory.head()?, &directory.latest()?.body.archive)?;
+            distribution.add_account(user, head, &directory.latest()?.body.archive)?;
             devices.extend(active.into_values().filter(|d| d.id != self.device()));
         }
+        let mut sessions = self.state.sessions.stage_sends(room.id, &devices);
         for batch in devices.chunks(MAX_PAGE) {
             let targets: Vec<_> = batch
                 .iter()
@@ -101,13 +102,13 @@ impl Client {
             }
             content
         };
-        let room = self.room(id)?.clone();
+        let room = self.room(id)?;
         ensure!(
             room.can_send(self.user()),
             "accept this invitation before sending, or choose an active room"
         );
         let mut heads = BTreeMap::new();
-        for user in room.recipients().into_keys() {
+        for &user in room.recipients().keys() {
             heads.insert(user, self.contact(user)?.directory.head()?);
         }
         let mut digest = hash("roster", &heads);
@@ -132,12 +133,13 @@ impl Client {
             }
             digest = hash("roster", &roster);
         }
+        let room = self.room(id)?;
         let (mut sender, sessions, parts) = match self.state.senders.get(&id) {
-            Some(sender) if sender.current(&room, digest, now()) => {
+            Some(sender) if sender.current(room, digest, now()) => {
                 (sender.clone(), None, Vec::new())
             }
             _ => {
-                let (sender, sessions, parts) = self.distribute(&room, digest).await?;
+                let (sender, sessions, parts) = self.distribute(room, digest).await?;
                 (sender, Some(sessions), parts)
             }
         };
@@ -223,7 +225,7 @@ impl Client {
         }
         let item = self.state.pending.take().context("missing outbox")?;
         if let Some(pairs) = item.sessions {
-            self.state.sessions = pairs;
+            self.state.sessions.commit_sends(pairs);
         }
         self.state.senders.insert(room, item.sender);
         self.save()?;

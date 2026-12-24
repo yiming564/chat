@@ -336,9 +336,15 @@ pub(crate) async fn refresh(
                 if next < page.total && next == pos {
                     continue;
                 }
-                if old.is_some_and(|c| {
-                    c.profile == page.profile && c.directory.log.len() as u64 == page.total
-                }) {
+                if let Some(contact) = old
+                    && contact.directory.log.len() as u64 == page.total
+                {
+                    // The pinned identity and head already match. Verify a
+                    // changed profile against that log without copying it.
+                    if contact.profile != page.profile {
+                        page.profile.check(&contact.directory)?;
+                        contacts.get_mut(&id).context("missing contact")?.profile = page.profile;
+                    }
                     pending.remove(&id);
                     progress = true;
                     continue;

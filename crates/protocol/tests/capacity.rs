@@ -46,7 +46,7 @@ fn two_thousand_accounts() -> Result<()> {
     }
     let (mut sender, parts) = distribution.finish(&origin.key)?;
     let cert = sender.certificate.clone();
-    assert_eq!(parts.len(), 3999);
+    assert_eq!(parts.len(), MAX_MEMBERS * 2 - 1);
     cert.verify("period", &origin.key.public()?)?;
     let batches = parts
         .chunks(MAX_PAGE)
@@ -65,8 +65,8 @@ fn two_thousand_accounts() -> Result<()> {
         &parts[0],
         None,
     )?;
-    assert_eq!(own.decrypt(&packet)?, text);
-    assert_eq!(own.decrypt(&large)?.body.len(), MAX_TEXT);
+    assert_eq!(own.decrypt(&packet)?.content, text);
+    assert_eq!(own.decrypt(&large)?.content.body.len(), MAX_TEXT);
     for ((id, archive, device, mut keys), chunk) in
         receivers.into_iter().zip(parts[1..].as_chunks::<2>().0)
     {
@@ -74,10 +74,13 @@ fn two_thousand_accounts() -> Result<()> {
             panic!("missing live control")
         };
         chunk[1].verify(&cert.body.commitment)?;
-        let secret = Ratchets::default().receive(&binding.channel(device), control, &mut keys)?;
+        let mut ratchets = Ratchets::default();
+        let (secret, update) =
+            ratchets.prepare_receive(&binding.channel(device), control, &keys)?;
+        update.commit(&mut ratchets, &mut keys);
         assert!(keys.is_empty());
         let mut receiver = Receiver::new(cert.clone(), id, &archive, &chunk[0], Some(secret))?;
-        assert_eq!(receiver.decrypt(&packet)?, text);
+        assert_eq!(receiver.decrypt(&packet)?.content, text);
     }
     eprintln!(
         "{} members · {} parts · {} requests · {} bytes uploaded · largest stage {} bytes · 1 MiB text POST {} bytes",

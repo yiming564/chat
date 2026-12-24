@@ -93,12 +93,12 @@ pub fn profiles(root: &Path) -> Result<Vec<ProfileInfo>> {
 }
 
 pub fn select_profile(
-    root: &Path,
+    profiles: &[ProfileInfo],
     server: Option<&str>,
     name: Option<&str>,
 ) -> Result<Option<ProfileInfo>> {
     let server = server.map(origin).transpose()?;
-    let mut matching = profiles(root)?.into_iter().filter(|p| {
+    let mut matching = profiles.iter().filter(|p| {
         server.as_ref().is_none_or(|s| s.as_str() == p.server)
             && name.is_none_or(|n| n == p.username)
     });
@@ -107,7 +107,7 @@ pub fn select_profile(
         matching.next().is_none(),
         "multiple accounts. Use chat accounts, --account USER and --server ORIGIN"
     );
-    Ok(first)
+    Ok(first.cloned())
 }
 
 pub fn profile_path(root: &Path, server: &str, name: &str) -> Result<PathBuf> {

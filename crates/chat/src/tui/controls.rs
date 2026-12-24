@@ -334,19 +334,12 @@ impl Ui {
                 self.complete(self.controls.selection);
                 return false;
             }
-            match Upload::requested(text) {
-                Ok(Some(file)) => {
-                    self.attach(file, true);
-                    return false;
-                }
-                Err(e) => {
-                    self.error = Some(error(&e));
-                    return false;
-                }
-                Ok(None) => {}
-            }
-            // Some emulators deliver drops as ordinary input without paste markers.
-            match Upload::dropped(text) {
+            // Some terminals deliver drops without bracketed paste markers.
+            let upload = match Upload::requested(text) {
+                Ok(None) => Upload::dropped(text),
+                explicit => explicit,
+            };
+            match upload {
                 Ok(Some(file)) => {
                     self.attach(file, true);
                     return false;

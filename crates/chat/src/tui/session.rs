@@ -248,7 +248,8 @@ impl View {
             let direct = r.kind == RoomType::Direct;
             let detail = if direct {
                 r.recipients()
-                    .into_keys()
+                    .keys()
+                    .copied()
                     .find(|id| *id != c.user())
                     .and_then(|other| c.contacts().get(&other))
                     .map(|person| {
@@ -515,7 +516,7 @@ async fn upload(
 ) -> Result<Outcome> {
     let room = focus.room.context("choose an active room")?;
     for path in &upload.paths {
-        if let Err(err) = c.send_file_reply(room, path, upload.kind, reply_to).await {
+        if let Err(err) = c.send_file(room, path, upload.kind, reply_to).await {
             // The status row clips long paths. Keep the cause visible first.
             bail!("{} · {}", error(&err), path.display());
         }

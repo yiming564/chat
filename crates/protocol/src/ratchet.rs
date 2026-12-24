@@ -208,7 +208,49 @@ pub struct Ratchets {
     peers: BTreeMap<Peer, BTreeMap<Id, Session>>,
 }
 
+/// Only this device session changes when a control arrives. Keep that
+/// change tentative until the encrypted message has also been recorded.
+#[must_use]
+pub struct PendingReceive {
+    peer: Peer,
+    id: Id,
+    session: Session,
+    consume: Option<Id>,
+}
+
+impl PendingReceive {
+    pub fn commit(self, pairs: &mut Ratchets, keys: &mut Prekeys) {
+        if let Some(id) = self.consume {
+            keys.remove(&id);
+        }
+        pairs
+            .peers
+            .entry(self.peer)
+            .or_default()
+            .insert(self.id, self.session);
+    }
+}
+
 impl Ratchets {
+    /// The durable outbox needs speculative copies for this distribution only.
+    /// Preserve both sessions when two first messages crossed in flight.
+    pub fn stage_sends(&self, room: Id, devices: &[Device]) -> Self {
+        let peers = devices
+            .iter()
+            .filter_map(|device| {
+                let key = (room, device.id);
+                self.peers.get(&key).map(|sessions| (key, sessions.clone()))
+            })
+            .collect();
+        Self { peers }
+    }
+
+    /// The client serializes sends and flushes the outbox before receiving.
+    /// Older outboxes include the full set of peers and merge the same way.
+    pub fn commit_sends(&mut self, staged: Self) {
+        self.peers.extend(staged.peers);
+    }
+
     pub fn needs_prekey(&self, room: Id, peer: Id) -> bool {
         self.peers.get(&(room, peer)).is_none_or(BTreeMap::is_empty)
     }
@@ -238,12 +280,12 @@ impl Ratchets {
     }
 
     /// Process only after checking the distribution signature and proof.
-    pub fn receive(
-        &mut self,
+    pub fn prepare_receive(
+        &self,
         expected: &Channel,
         control: &Control,
-        keys: &mut Prekeys,
-    ) -> Result<Secret> {
+        keys: &Prekeys,
+    ) -> Result<(Secret, PendingReceive)> {
         let h = &control.header;
         ensure!(
             &h.channel == expected && expected.from != expected.to,
@@ -270,13 +312,26 @@ impl Ratchets {
             (Session::empty(), Some(prekey))
         };
         let result = session.receive(control, first)?;
-        if let Some(id) = consume {
-            keys.remove(&id);
-        }
-        self.peers
-            .entry(peer)
-            .or_default()
-            .insert(h.session, session);
+        Ok((
+            result,
+            PendingReceive {
+                peer,
+                id: h.session,
+                session,
+                consume,
+            },
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn receive(
+        &mut self,
+        expected: &Channel,
+        control: &Control,
+        keys: &mut Prekeys,
+    ) -> Result<Secret> {
+        let (result, update) = self.prepare_receive(expected, control, keys)?;
+        update.commit(self, keys);
         Ok(result)
     }
 }
@@ -322,6 +377,11 @@ mod tests {
             let mut invalid = one.clone();
             invalid.sealed.data[0] ^= 1;
             assert!(br.receive(&one.header.channel, &invalid, &mut kb).is_err());
+            // A later failure (e.g. saving the row) discards the staged
+            // session. Retrying the same delivery must still be possible.
+            let before = crate::pack(&br);
+            drop(br.prepare_receive(&one.header.channel, &one, &kb)?);
+            assert_eq!(crate::pack(&br), before);
             assert_eq!(kb.len(), 1);
             assert!(br.receive(&one.header.channel, &one, &mut kb)?.0 == secret.0);
             assert!(kb.is_empty());
@@ -332,8 +392,24 @@ mod tests {
             let reply = br.send(ba(), None, &ad, &secret)?;
             assert!(br.receive(&two.header.channel, &two, &mut kb)?.0 == secret.0);
             ar.receive(&reply.header.channel, &reply, &mut ka)?;
+            let other_room = Id::new();
+            let (other, _) = issue(&b, false)?;
+            ar.send(
+                Channel {
+                    room: other_room,
+                    ..ab()
+                },
+                Some(&other),
+                &bd,
+                &secret,
+            )?;
+            let other_before = crate::pack(&ar.peers[&(other_room, b.id)]);
             for _ in 0..4 {
-                let msg = ar.send(ab(), None, &bd, &secret)?;
+                let mut staged = ar.stage_sends(room, std::slice::from_ref(&bd));
+                assert_eq!(staged.peers.len(), 1);
+                let msg = staged.send(ab(), None, &bd, &secret)?;
+                ar.commit_sends(staged);
+                assert_eq!(crate::pack(&ar.peers[&(other_room, b.id)]), other_before);
                 assert!(msg.header.step.is_some());
                 assert!(br.receive(&msg.header.channel, &msg, &mut kb)?.0 == secret.0);
                 let msg = br.send(ba(), None, &ad, &secret)?;

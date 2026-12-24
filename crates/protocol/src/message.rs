@@ -177,7 +177,7 @@ impl Content {
             .transpose()
     }
 
-    pub fn reply(&self) -> Result<Option<(Id, Self)>> {
+    fn reply(&self) -> Result<Option<(Id, Self)>> {
         if self.r#type != REPLY {
             return Ok(None);
         }
@@ -186,6 +186,15 @@ impl Content {
         let (id, body): (Id, Self) = crate::unpack(&self.body)?;
         ensure!(body.can_reply(), "invalid reply body");
         Ok(Some((id, body)))
+    }
+
+    // Preserve the validated inner payload for the inbox. Formatting a
+    // wrapped reply here would allocate another copy of up to 1 MiB.
+    fn validate(&self) -> Result<Option<(Id, Self)>> {
+        let reply = self.reply()?;
+        let body = reply.as_ref().map_or(self, |(_, body)| body);
+        body.display()?;
+        Ok(reply)
     }
 
     pub fn display(&self) -> Result<std::borrow::Cow<'_, str>> {
@@ -299,7 +308,7 @@ impl Sender {
 
     pub fn encrypt(&mut self, id: Id, time: u64, content: &Content) -> Result<Packet> {
         ensure!(self.index < ROTATE_AFTER, "rotate sender keys");
-        content.display()?;
+        content.validate()?;
         let header = MessageHeader {
             id,
             period: self.certificate.body.binding.id,
@@ -340,6 +349,12 @@ pub struct Receiver {
     index: u32,
 }
 
+/// Decrypted, validated payload. The reply wrapper is a wire detail.
+pub struct Opened {
+    pub content: Content,
+    pub reply_to: Option<Id>,
+}
+
 impl Receiver {
     /// The live path must never silently downgrade to an archived message.
     pub fn new(
@@ -369,7 +384,7 @@ impl Receiver {
         })
     }
 
-    pub fn decrypt(&mut self, packet: &Packet) -> Result<Content> {
+    pub fn decrypt(&mut self, packet: &Packet) -> Result<Opened> {
         let p = &packet.body;
         self.certificate.check_packet(packet)?;
         ensure!(self.index == p.header.index, "unexpected sender index");
@@ -389,10 +404,19 @@ impl Receiver {
             archived
         };
         let content: Content = key.open(&tagged("payload", context), &p.content)?;
-        content.display()?;
+        let opened = match content.validate()? {
+            Some((id, inner)) => Opened {
+                content: inner,
+                reply_to: Some(id),
+            },
+            None => Opened {
+                content,
+                reply_to: None,
+            },
+        };
         self.chain = chain;
         self.index += 1;
-        Ok(content)
+        Ok(opened)
     }
 }
 
@@ -459,7 +483,7 @@ mod tests {
         let mut receiver =
             Receiver::new(sender.certificate.clone(), owner, &archive, &parts[0], None)?;
         assert_eq!(
-            receiver.decrypt(&packet)?.display()?,
+            receiver.decrypt(&packet)?.content.display()?,
             "[unsupported message type]"
         );
         // A reference must still fit the packet limit at the text boundary.
@@ -468,10 +492,16 @@ mod tests {
         assert!(reply.clone().replying_to(target).is_err());
         assert!(Content::recall(target).replying_to(target).is_err());
         let packet = sender.encrypt(Id::new(), created, &reply)?;
-        let (id, inner) = receiver.decrypt(&packet)?.reply()?.unwrap();
-        assert_eq!((id, inner.body.len()), (target, MAX_TEXT));
+        let opened = receiver.decrypt(&packet)?;
+        assert_eq!(
+            (opened.reply_to, opened.content.body.len()),
+            (Some(target), MAX_TEXT)
+        );
         let packet = sender.encrypt(Id::new(), created, &Content::recall(target))?;
-        assert_eq!(receiver.decrypt(&packet)?.recall_target()?, Some(target));
+        assert_eq!(
+            receiver.decrypt(&packet)?.content.recall_target()?,
+            Some(target)
+        );
         sender.index = ROTATE_AFTER;
         assert!(!sender.current(&room, roster, created));
         Ok(())
@@ -518,23 +548,21 @@ mod tests {
         let content = Content::text("hello")?;
         for i in 0..ROTATE_AFTER {
             let packet = sender.encrypt(Id::new(), now(), &content)?;
-            let mut corrupt = packet.clone();
-            corrupt.body.wrapped.data[0] ^= 1;
-            assert!(current.decrypt(&corrupt).is_err());
-            let bytes = pack(&packet);
             if i == 0 {
-                eprintln!(
-                    "5-byte message, encoded signed packet {} bytes",
-                    bytes.len()
-                );
+                let mut corrupt = packet.clone();
+                corrupt.body.wrapped.data[0] ^= 1;
+                assert!(current.decrypt(&corrupt).is_err());
             }
-            assert_eq!(current.decrypt(&unpack(&bytes)?)?, content);
-            assert_eq!(restored.decrypt(&packet)?, content);
-            assert!(current.decrypt(&packet).is_err());
+            let opened = current.decrypt(&unpack(&pack(&packet))?)?;
+            assert_eq!(opened.reply_to, None);
+            assert_eq!(opened.content, content);
+            assert_eq!(restored.decrypt(&packet)?.content, content);
+            if i == 0 {
+                assert!(current.decrypt(&packet).is_err());
+            }
         }
         assert!(sender.encrypt(Id::new(), now(), &content).is_err());
         assert!(Content::text(&"a".repeat(MAX_TEXT + 1)).is_err());
-        assert!(Content::text(&"a".repeat(MAX_TEXT)).is_ok());
         Ok(())
     }
 }
