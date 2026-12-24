@@ -178,6 +178,13 @@ fn translate_error(s: &str) -> String {
         "private conversation unavailable" => "私聊不可用",
         "send rejected. Synchronize and send again" => "发送被拒绝，请同步后重新发送",
         "text exceeds 1 MiB" => "文本超过 1 MiB 限制",
+        "text must be 1 byte to 1 MiB" => "文本须为 1 字节到 1 MiB",
+        "invalid attachment name" => "附件名称无效",
+        "invalid image preview" => "图片预览无效",
+        "cannot reopen the queued encrypted attachment" => "无法打开待发送的加密附件",
+        "invalid encrypted file chunk"
+        | "wrong encrypted chunk size"
+        | "wrong decrypted chunk size" => "附件分块无效",
         "room has no messages" => "房间暂无消息",
         "unknown message position in this room" => "房间中没有此编号的消息",
         "select a file or image" => "请选择文件或图片消息",

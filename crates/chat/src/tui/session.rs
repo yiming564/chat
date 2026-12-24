@@ -409,9 +409,10 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
 async fn upload(c: &mut Client, focus: &mut Focus, upload: &Upload) -> Result<Outcome> {
     let room = focus.room.context("choose an active room")?;
     for path in &upload.paths {
-        c.send_file(room, path, upload.kind)
-            .await
-            .with_context(|| trf!("Could not send {}", "无法发送 {}", path.display()))?;
+        if let Err(err) = c.send_file(room, path, upload.kind).await {
+            // The status row clips long paths. Keep the cause visible first.
+            bail!("{} · {}", error(&err), path.display());
+        }
     }
     focus.skip = 0;
     let notice = match c.sync().await {
