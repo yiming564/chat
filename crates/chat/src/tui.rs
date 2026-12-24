@@ -55,6 +55,13 @@ enum Connection {
     Offline,
 }
 
+struct Dialog {
+    title: String,
+    text: String,
+    width: u16,
+    breaks: Vec<u32>,
+}
+
 struct Ui {
     view: View,
     editor: Editor,
@@ -68,7 +75,7 @@ struct Ui {
     error: Option<String>,
     socket: Connection,
     reader: Option<reader::Reader>,
-    panel: Option<Panel>,
+    panel: Option<Dialog>,
     panel_offset: usize,
     confirm: Option<controls::Confirm>,
     scroll: usize,
@@ -122,7 +129,12 @@ impl Ui {
         self.controls.dragging = None;
         self.menu = None;
         self.reader = None;
-        self.panel = Some(panel);
+        self.panel = Some(Dialog {
+            title: panel.title,
+            text: panel.lines.join("\n"),
+            width: 0,
+            breaks: Vec::new(),
+        });
         self.panel_offset = 0;
         self.confirm = None;
     }
@@ -217,7 +229,9 @@ impl Ui {
                 } else if view.total > self.view.total && !reply.syncing {
                     self.scroll = 0;
                 }
-                if view.focus != previous || !self.selection.valid(&view.messages) {
+                if view.focus != previous
+                    || !self.selection.valid(&self.view.messages, &view.messages)
+                {
                     self.selection.clear();
                     self.menu = None;
                 }
@@ -429,18 +443,9 @@ mod tests {
                 },
             ],
             messages: vec![Message {
-                heading: "Pat".to_owned(),
-                handle: "@Pat".into(),
-                recalled: false,
-                mentions: vec![],
-                quote: None,
                 sender: first,
-                when: session::Timestamp::from_time(::time::OffsetDateTime::UNIX_EPOCH),
-                position: 1,
-                original: None,
-                text: "Long text 文 ✨\n".repeat(55),
                 mine: true,
-                breaks: vec![],
+                ..Message::sample(1, &"Long text 文 ✨\n".repeat(55))
             }],
             total: 1,
         }
@@ -551,16 +556,9 @@ mod tests {
                 Message {
                     heading: if author == id { "First" } else { "Next" }.into(),
                     handle: if author == id { "@First" } else { "@Next" }.into(),
-                    recalled: false,
-                    mentions: vec![],
-                    quote: None,
-                    position: n + 1,
                     when: session::Timestamp::from_time(base + ::time::Duration::minutes(n as i64)),
                     sender: author,
-                    text: if n == 0 { "a\nb" } else { "ok" }.into(),
-                    original: None,
-                    mine: false,
-                    breaks: vec![],
+                    ..Message::sample(n + 1, if n == 0 { "a\nb" } else { "ok" })
                 }
             })
             .collect();
@@ -589,16 +587,14 @@ mod tests {
         ui.key(tab);
         ui.key(KeyEvent::new(KeyCode::BackTab, Mod::SHIFT));
         assert!(ui.next.is_none());
-        ui.view.people = vec![people::Person {
-            name: "Pat".into(),
-            display: "帕特".into(),
-            member: true,
-            ..Default::default()
-        }];
+        ui.view.people = vec![people::Person::member("Pat", "帕特")];
         ui.editor = Editor::from("hey @pat，ok");
         ui.editor.cursor = 6;
         ui.key(tab);
         assert_eq!(ui.editor.text, "hey @Pat，ok");
+        ui.editor = Editor::from("请通知 @帕");
+        ui.key(tab);
+        assert_eq!(ui.editor.text, "请通知 @Pat ");
         ui.editor = Editor::from("/dm");
         ui.controls.reset();
         ui.key(tab);

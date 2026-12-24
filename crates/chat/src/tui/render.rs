@@ -2,7 +2,7 @@ use super::{
     Connection, Ui, colors,
     commands::Choice,
     controls::{Action, Controls},
-    session::Message,
+    session::{Card, Message},
 };
 use crate::i18n::{tr, trf};
 use ratatui::{
@@ -15,14 +15,26 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn panel(title: &str) -> Block<'_> {
+fn framed() -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(colors().border))
-        .title(Line::from(format!(" {title} ")).fg(colors().primary).bold())
+}
+
+pub(super) fn panel(title: &str) -> Block<'static> {
+    framed().title(Line::from(format!(" {title} ")).fg(colors().primary).bold())
+}
+
+fn room_title(card: &Card, width: usize, fg: ratatui::style::Color) -> Vec<Span<'static>> {
+    if card.direct
+        && let Some((name, handle)) = card.title.rsplit_once(" @")
+    {
+        identity(name, &format!("@{handle}"), width, fg)
+    } else {
+        vec![truncate(&card.title, width).fg(fg).bold()]
+    }
 }
 
 pub(super) fn action_row<'a>(
@@ -209,11 +221,7 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         };
         let size = usize::from(rect.width).saturating_sub(marker.width() + count.width());
         let mut line = Line::from(marker.fg(fg));
-        if let Some((name, handle)) = card.direct.then(|| card.title.rsplit_once(" @")).flatten() {
-            line.extend(identity(name, &format!("@{handle}"), size, fg));
-        } else {
-            line.push_span(truncate(&card.title, size).fg(fg).bold());
-        }
+        line.extend(room_title(card, size, fg));
         if !count.is_empty() {
             line.push_span(
                 " ".repeat((rect.width as usize).saturating_sub(line.width() + count.width())),
@@ -386,7 +394,7 @@ fn message_line(m: &Message, n: usize, selected: Option<std::ops::Range<usize>>)
         }
         if let Some(sel) = &selected {
             if sel.contains(&start) {
-                style = style.bg(c.selection).fg(c.foreground);
+                style = style.bg(c.selection);
                 next = next.min(sel.end);
             } else if start < sel.start {
                 next = next.min(sel.start);
@@ -403,9 +411,15 @@ fn message_line(m: &Message, n: usize, selected: Option<std::ops::Range<usize>>)
 
 fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
     let card = ui.view.selected();
-    let label = card.map_or(tr("Messages", "消息"), |c| c.title.as_str());
-    let title = truncate(label, usize::from(area.width).saturating_sub(6));
-    let mut frame = panel(&title);
+    let available = usize::from(area.width.saturating_sub(6));
+    let mut title = Line::from(" ");
+    title.extend(card.map_or_else(
+        || vec![tr("Messages", "消息").fg(colors().primary).bold()],
+        |card| room_title(card, available, colors().primary),
+    ));
+    title.push_span(" ");
+    let title_width = title.width().saturating_sub(2) as u16;
+    let mut frame = framed().title(title);
     if let Some(card) = card {
         let state = format!(" {} · {} ", state_label(card.state), card.detail);
         frame = frame.title_bottom(Line::from(state).fg(colors().muted).right_aligned());
@@ -515,7 +529,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
         if at_top && matches!(kind, Segment::Text | Segment::Preview | Segment::Quote) {
             // A scrolled group can begin above the viewport. Keep the sender on
             // the top border so every visible row still has its own content.
-            let avail = area.width.saturating_sub(title.width() as u16 + 7);
+            let avail = area.width.saturating_sub(title_width + 7);
             if avail >= 4 {
                 let tag = Line::from(identity(&m.heading, &m.handle, usize::from(avail - 2), fg));
                 let w = tag.width() as u16;
@@ -718,28 +732,17 @@ fn suggestions(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, choices: &[Choice]) {
 }
 
 fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
-    let Some(p) = &ui.panel else {
+    let Some(p) = &mut ui.panel else {
         return;
     };
     ui.controls.begin();
     let area = f.area();
     let width = area.width.saturating_sub(4).min(96);
-    let mut lines = Vec::new();
-    for content in &p.lines {
-        let mut start = 0;
-        let mut used = 0;
-        for (i, g) in content.grapheme_indices(true) {
-            let cells = g.width();
-            if used > 0 && used + cells > width.saturating_sub(4) as usize {
-                lines.push(Line::from(&content[start..i]));
-                start = i;
-                used = 0;
-            }
-            used += cells;
-        }
-        lines.push(Line::from(&content[start..]));
+    if p.width != width {
+        p.width = width;
+        super::document::wrap(&p.text, &mut p.breaks, usize::from(width.saturating_sub(4)));
     }
-    let height = (lines.len() + 6)
+    let height = (p.breaks.len() + 6)
         .clamp(8, 32)
         .min(area.height.saturating_sub(2) as usize) as u16;
     let rect = Rect::new(
@@ -760,11 +763,10 @@ fn dialog(f: &mut Frame<'_>, ui: &mut Ui) {
     inner.height = inner.height.saturating_sub(2);
     ui.panel_offset = ui
         .panel_offset
-        .min(lines.len().saturating_sub(inner.height as usize));
-    let visible: Vec<_> = lines
-        .into_iter()
-        .skip(ui.panel_offset)
+        .min(p.breaks.len().saturating_sub(inner.height as usize));
+    let visible: Vec<_> = (ui.panel_offset..p.breaks.len())
         .take(inner.height as usize)
+        .map(|i| Line::from(super::document::row(&p.text, &p.breaks, i)))
         .collect();
     f.render_widget(Paragraph::new(visible).fg(colors().foreground), inner);
     let mut button = action_row(f, &mut ui.controls, Rect::new(inner.x, y, inner.width, 1));
@@ -939,20 +941,7 @@ mod tests {
 
     #[test]
     fn wrap_multibyte_messages_and_preserve_blank_lines() {
-        let mut m = Message {
-            heading: "a".into(),
-            handle: "@a".into(),
-            recalled: false,
-            mentions: vec![],
-            quote: None,
-            position: 1,
-            sender: chat_protocol::Id::new(),
-            when: super::super::session::Timestamp::from_time(time::OffsetDateTime::UNIX_EPOCH),
-            original: None,
-            text: "好你\n\nword🙂".into(),
-            mine: false,
-            breaks: vec![],
-        };
+        let mut m = Message::sample(1, "好你\n\nword🙂");
         m.wrap(4);
         assert_eq!(m.breaks.len(), 4);
         assert_eq!(m.row(0), "好你");

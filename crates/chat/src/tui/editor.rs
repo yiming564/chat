@@ -1,7 +1,7 @@
 //! Keep a byte cursor on extended grapheme boundaries.
 use chat_protocol::MAX_TEXT;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mod};
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthStr;
 use zeroize::Zeroize;
 
@@ -30,30 +30,25 @@ impl Editor {
     }
 
     pub fn insert(&mut self, value: &str) -> bool {
-        if self.text.len().saturating_add(value.len()) > MAX_TEXT {
-            return false;
-        }
-        self.text.insert_str(self.cursor, value);
-        self.cursor += value.len();
-        // An inserted combining mark or joiner can merge adjacent clusters.
-        if self.cursor < self.text.len() {
-            self.cursor = self
-                .text
-                .grapheme_indices(true)
-                .map(|(i, _)| i)
-                .find(|&i| i >= self.cursor)
-                .unwrap_or(self.text.len());
-        }
-        true
+        self.replace(self.cursor..self.cursor, value)
     }
 
     pub fn replace(&mut self, range: std::ops::Range<usize>, value: &str) -> bool {
-        if self.text.len() - range.len() + value.len() > MAX_TEXT {
+        if (self.text.len() - range.len()).saturating_add(value.len()) > MAX_TEXT {
             return false;
         }
-        self.cursor = range.start;
-        self.text.drain(range);
-        self.insert(value)
+        self.cursor = range.start + value.len();
+        self.text.replace_range(range, value);
+        // Inserting a joiner or deleting a separator can merge neighbouring
+        // clusters. Resolve the local boundary without scanning the whole draft.
+        let mut cursor = GraphemeCursor::new(self.cursor, self.text.len(), true);
+        if cursor.is_boundary(&self.text, 0) == Ok(false) {
+            self.cursor = cursor
+                .next_boundary(&self.text, 0)
+                .expect("the complete text is available")
+                .unwrap_or(self.text.len());
+        }
+        true
     }
 
     fn previous(&self) -> usize {
@@ -77,14 +72,8 @@ impl Editor {
             KeyCode::End => self.cursor = self.text.len(),
             KeyCode::Left => self.cursor = self.previous(),
             KeyCode::Right => self.cursor = self.next(),
-            KeyCode::Backspace => {
-                let end = self.cursor;
-                self.cursor = self.previous();
-                self.text.drain(self.cursor..end);
-            }
-            KeyCode::Delete => {
-                self.text.drain(self.cursor..self.next());
-            }
+            KeyCode::Backspace => return self.replace(self.previous()..self.cursor, ""),
+            KeyCode::Delete => return self.replace(self.cursor..self.next(), ""),
             KeyCode::Char('u') if key.modifiers.contains(Mod::CONTROL) => *self = Self::default(),
             KeyCode::Enter if key.modifiers.intersects(Mod::SHIFT | Mod::ALT) => {
                 return self.insert("\n");
@@ -170,6 +159,22 @@ mod tests {
         e.move_to(10, 2, true);
         e.insert("?");
         assert_eq!(e.take(), "A中?!文😺");
+    }
+
+    #[test]
+    fn editing_a_cluster_boundary_keeps_the_cursor_after_the_join() {
+        let mut e = Editor::from("e\n\u{301}!");
+        e.move_to(10, 1, false);
+        e.edit(key(KeyCode::Delete));
+        assert_eq!(&e.text[..e.cursor], "e\u{301}");
+        e.edit(key(KeyCode::Backspace));
+        assert_eq!(e.text, "!");
+        let mut e = Editor::from("👩💻");
+        e.edit(key(KeyCode::Left));
+        e.insert("\u{200d}");
+        assert_eq!(e.cursor, e.text.len());
+        e.edit(key(KeyCode::Backspace));
+        assert_eq!(e.text, "");
     }
 
     #[test]

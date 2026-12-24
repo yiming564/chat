@@ -70,9 +70,9 @@ Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The clien
 
 The room list pairs each title with its last visible message. A pending incoming request hides the excerpt. Consecutive messages from one account share one heading with the display name and a muted `@username`. A blank row separates senders. Each message has a muted 24-hour time on its first line. Local midnight starts a new date section. If the local offset cannot be determined, the client uses UTC.
 
-TUI commands that refer to accounts require `@username`. Login, registration and CLI arguments take the bare username. Type `@` in a message for room members. Matching and completion use local profiles. A known exact mention renders as **Ren** `@ren`. The encrypted text keeps its original spelling. Unknown names, email addresses and inline code stay literal.
+TUI commands that refer to accounts require `@username`. Login, registration and CLI arguments take the bare username. Type `@` followed by a username or part of a display name, including Chinese characters. Choose a local match with ↑ or ↓ and press Tab to insert the exact username. Chat only suggests members of the current room in messages. A known exact mention renders as **Ren** `@ren`. The encrypted text keeps its original spelling. Unknown names, email addresses and inline code stay literal.
 
-Copy writes the displayed text to a private session buffer. For selections up to 1 MiB, chat also sends [OSC 52](https://github.com/tmux/tmux/wiki/Clipboard) to the terminal. Your terminal or multiplexer can decline it. Copied text may remain in the system clipboard after logout.
+Copy takes up to 1 MiB of displayed text at a time. It keeps a private session copy and sends [OSC 52](https://github.com/tmux/tmux/wiki/Clipboard) to the terminal. If the selection is too large, chat leaves it selected and keeps the previous clipboard. Your terminal or multiplexer can decline the write. Copied text may remain in the system clipboard after logout.
 
 Use `/recall N` or **Recall** and confirm to hide your own message without a time limit. Replies use encrypted references. A recipient who cannot read the original sees a placeholder. Updated clients apply recalls during sync and history restoration. Saved copies, old clients, screenshots and encrypted archives can retain the original.
 

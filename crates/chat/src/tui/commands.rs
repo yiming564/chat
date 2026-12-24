@@ -220,6 +220,9 @@ pub fn choices(editor: &Editor, people: &[Person]) -> Vec<Choice> {
     // Rank exact-case usernames first, then case-insensitive prefixes and
     // display names. Insert the directory spelling even for a fuzzy match.
     let folded = word.to_lowercase();
+    let caseful = word
+        .chars()
+        .any(|ch| ch.is_lowercase() || ch.is_uppercase());
     let mut found = vec![];
     for (i, p) in people.iter().enumerate() {
         let include = match command {
@@ -237,9 +240,15 @@ pub fn choices(editor: &Editor, people: &[Person]) -> Vec<Choice> {
             0
         } else if p.name.starts_with(word) {
             1
-        } else if p.name.to_ascii_lowercase().starts_with(&folded) {
+        } else if p
+            .name
+            .get(..word.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(word))
+        {
             2
-        } else if p.display.to_lowercase().contains(&folded) {
+        } else if p.display.contains(word)
+            || (caseful && p.display.to_lowercase().contains(&folded))
+        {
             3
         } else {
             continue;

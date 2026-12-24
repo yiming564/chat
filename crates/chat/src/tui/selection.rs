@@ -83,11 +83,15 @@ impl Selection {
     pub fn position(&self) -> Option<u64> {
         self.ends.map(|(_, b)| b.pos)
     }
-    pub fn valid(&self, messages: &[Message]) -> bool {
+    pub fn valid(&self, previous: &[Message], messages: &[Message]) -> bool {
         self.ends.is_none_or(|(a, b)| {
             [a, b].iter().all(|p| {
                 messages.iter().any(|m| {
-                    m.position == p.pos && !m.recalled && m.text.get(p.start..p.end).is_some()
+                    m.position == p.pos
+                        && !m.recalled
+                        && previous
+                            .iter()
+                            .any(|old| old.position == m.position && old.text == m.text)
                 })
             })
         })
@@ -140,6 +144,10 @@ impl Selection {
         }
     }
     fn release(&mut self, at: Option<Point>) -> Option<u64> {
+        // Some terminals coalesce movement and send just the release.
+        if let Some(point) = at {
+            self.drag(point);
+        }
         let press = self.press.take()?;
         (press.open
             && !press.moved
@@ -148,13 +156,16 @@ impl Selection {
         .then_some(press.start.pos)
     }
 
-    fn contents(&self, messages: &[Message]) -> String {
-        let mut out = String::new();
+    fn contents(&self, messages: &[Message]) -> Option<Zeroizing<String>> {
+        let mut out = Zeroizing::new(String::new());
         let mut first = true;
         for m in messages {
             if let Some(range) = self.range(m)
                 && let Some(slice) = m.text.get(range)
             {
+                if out.len() + slice.len() + usize::from(!first) > chat_protocol::MAX_TEXT {
+                    return None;
+                }
                 if !first {
                     out.push('\n');
                 }
@@ -162,7 +173,7 @@ impl Selection {
                 first = false;
             }
         }
-        out
+        Some(out)
     }
 }
 
@@ -421,12 +432,21 @@ impl Ui {
     }
 
     pub(super) fn copy_selection(&mut self) {
-        let text = self.selection.contents(&self.view.messages);
+        let Some(text) = self.selection.contents(&self.view.messages) else {
+            self.error = Some(
+                tr(
+                    "Select up to 1 MiB to copy",
+                    "单次最多复制 1 MiB，请缩小选区",
+                )
+                .into(),
+            );
+            return;
+        };
         if text.is_empty() {
             return;
         }
         self.selection.clear();
-        self.clipboard = Zeroizing::new(text);
+        self.clipboard = text;
         self.copy_pending = true;
         self.notice = Some(
             tr(
@@ -438,8 +458,7 @@ impl Ui {
     }
 
     pub(super) fn flush_clipboard(&mut self) -> io::Result<()> {
-        if std::mem::take(&mut self.copy_pending) && self.clipboard.len() <= chat_protocol::MAX_TEXT
-        {
+        if std::mem::take(&mut self.copy_pending) {
             // Write-only OSC 52. A terminal can ignore it, so also retain an
             // in-session copy. Never request or read the system clipboard.
             let encoded = Zeroizing::new(STANDARD.encode(self.clipboard.as_bytes()));
@@ -483,5 +502,38 @@ impl Ui {
             );
             self.controls.hit(row, Action::Menu(op));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_after_a_hold_or_reverse_drag_never_opens_a_preview() {
+        let mut rows = [
+            Message::sample(1, "a中文👩‍💻"),
+            Message::sample(3, "e\u{301}nd"),
+        ];
+        for m in &mut rows {
+            crate::tui::document::wrap(&m.text, &mut m.breaks, 5);
+        }
+        let mut selection = Selection::default();
+        let end = Point::cell(&rows[1], 0, 0);
+        let start = Point::cell(&rows[0], 0, 2);
+        selection.select(&rows[1]);
+        selection.begin(&rows[1], end);
+        selection.press.as_mut().unwrap().time -= Duration::from_millis(500);
+        assert!(selection.release(Some(end)).is_none());
+        assert!(selection.full(&rows[1]));
+        selection.begin(&rows[1], end);
+        // No intermediate drag event reached the program.
+        assert!(selection.release(Some(start)).is_none());
+        assert_eq!(
+            selection.contents(&rows).unwrap().as_str(),
+            "中文👩‍💻\ne\u{301}"
+        );
+        rows[0].text = "x".repeat(chat_protocol::MAX_TEXT);
+        assert!(selection.contents(&rows).is_none());
     }
 }

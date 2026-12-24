@@ -97,12 +97,7 @@ fn example() -> Ui {
             .map(|(n, (sender, who, time, text))| {
                 let (display, mentions) = super::people::expand(
                     text.to_owned(),
-                    &[super::people::Person {
-                        name: "ren".into(),
-                        display: "Ren".into(),
-                        member: true,
-                        ..Default::default()
-                    }],
+                    &[super::people::Person::member("ren", "Ren")],
                 );
                 Message {
                     heading: match who {

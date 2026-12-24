@@ -86,6 +86,24 @@ pub struct Message {
 }
 
 impl Message {
+    #[cfg(test)]
+    pub fn sample(position: u64, text: &str) -> Self {
+        Self {
+            position,
+            sender: Id::new(),
+            heading: "Pat".into(),
+            handle: "@Pat".into(),
+            recalled: false,
+            quote: None,
+            mentions: vec![],
+            when: Timestamp::from_time(OffsetDateTime::UNIX_EPOCH),
+            text: text.into(),
+            original: None,
+            mine: false,
+            breaks: vec![],
+        }
+    }
+
     pub fn caption(name: &str, kind: &str, size: u64, position: u64) -> String {
         let display = if size < 1024 {
             format!("{size} {}", tr("bytes", "字节"))
@@ -109,9 +127,10 @@ impl Message {
         } else {
             Some(match client.quoted(&row)? {
                 Some(parent) => format!(
-                    "{} · {}",
+                    "{} {} · {}",
+                    client.contact(parent.user)?.display(),
                     client.handle(parent.user),
-                    excerpt(client, &parent)?
+                    Excerpt::capture(client, &parent)?.display(client.room(row.room)?, people)
                 ),
                 None => tr("Original unavailable", "原消息不可见").into(),
             })
@@ -157,32 +176,59 @@ impl Message {
     }
 }
 
-fn excerpt(c: &Client, line: &chat_client::Line) -> Result<String> {
-    if c.recalled(line.position) {
-        return Ok(tr("[recalled]", "[已撤回]").into());
+// Cache raw excerpts so renames and changes in membership are reflected
+// without reopening vault files. Attachment names are always literal.
+enum Excerpt {
+    Text(String),
+    Label(String),
+}
+
+impl Excerpt {
+    fn capture(c: &Client, line: &chat_client::Line) -> Result<Self> {
+        if c.recalled(line.position) {
+            return Ok(Self::Label(tr("[recalled]", "[已撤回]").into()));
+        }
+        if let Some(file) = Original::from_line(line)? {
+            let tag = if file.preview().is_some() {
+                tr("Image", "图片")
+            } else {
+                tr("File", "文件")
+            };
+            return Ok(Self::Label(format!("[{tag}] {}", file.name())));
+        }
+        let value = line.content.display()?;
+        let short: String = value.chars().take(160).collect();
+        Ok(Self::Text(
+            clean(&short)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ))
     }
-    if let Some(file) = Original::from_line(line)? {
-        let tag = if file.preview().is_some() {
-            tr("Image", "图片")
-        } else {
-            tr("File", "文件")
-        };
-        return Ok(format!("[{tag}] {}", file.name()));
+
+    fn display(&self, room: &chat_protocol::room::Room, people: &[Person]) -> String {
+        match self {
+            Self::Label(s) => s.clone(),
+            Self::Text(s) => {
+                people::expand_if(s.clone(), people, |p| room.members.contains_key(&p.id)).0
+            }
+        }
     }
-    let value = line.content.display()?;
-    let short: String = value.chars().take(160).collect();
-    Ok(clean(&short)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" "))
 }
 
 // Only decrypt a room's last row again when the preview has changed.
 #[derive(Default)]
-pub struct Summaries(BTreeMap<Id, (u64, bool, String)>);
+pub struct Summaries(BTreeMap<Id, (u64, bool, Excerpt)>);
 
 impl Summaries {
-    fn get(&mut self, c: &Client, room: Id, state: &str, direct: bool) -> Result<String> {
+    fn get(
+        &mut self,
+        c: &Client,
+        room: Id,
+        state: &str,
+        direct: bool,
+        people: &[Person],
+    ) -> Result<String> {
         if state == "request" {
             return Ok(if direct {
                 tr("Private request", "私聊请求")
@@ -195,15 +241,17 @@ impl Summaries {
             return Ok(tr("No messages yet", "暂无消息").into());
         };
         let recalled = c.recalled(pos);
+        let current = c.room(room)?;
         if let Some((n, hidden, text)) = self.0.get(&room)
             && *n == pos
             && *hidden == recalled
         {
-            return Ok(text.clone());
+            return Ok(text.display(current, people));
         }
-        let text = excerpt(c, &c.message(room, pos)?)?;
-        self.0.insert(room, (pos, recalled, text.clone()));
-        Ok(text)
+        let text = Excerpt::capture(c, &c.message(room, pos)?)?;
+        let display = text.display(current, people);
+        self.0.insert(room, (pos, recalled, text));
+        Ok(display)
     }
 }
 
@@ -274,7 +322,7 @@ impl View {
             };
             let state = status(c, r);
             cards.push(Card {
-                summary: cache.get(c, id, state, direct)?,
+                summary: cache.get(c, id, state, direct, &people)?,
                 id,
                 title: c.title(r),
                 state,
