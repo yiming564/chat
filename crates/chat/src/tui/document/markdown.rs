@@ -58,6 +58,94 @@ impl Margin {
     }
 }
 
+/// Reserve two cells per grapheme plus padding and the vertical rule.
+/// When the minimum exceeds the pane, keep complete groups of columns
+/// with their headers instead of wrapping the right-hand border.
+fn table_panels(events: Vec<Event<'_>>, width: usize) -> Option<Vec<Vec<Event<'_>>>> {
+    let Event::Start(Tag::Table(columns)) = events.first()? else {
+        return None;
+    };
+    let capacity = width.saturating_sub(1) / 5;
+    if capacity == 0 || columns.is_empty() {
+        return None;
+    }
+    if columns.len() <= capacity {
+        return Some(vec![events]);
+    }
+    let mut result: Vec<_> = columns
+        .chunks(capacity)
+        .map(|part| vec![Event::Start(Tag::Table(part.to_vec()))])
+        .collect();
+    let mut column = 0;
+    for event in events.into_iter().skip(1) {
+        match event {
+            Event::Start(Tag::TableHead | Tag::TableRow)
+            | Event::End(TagEnd::TableHead | TagEnd::TableRow | TagEnd::Table) => {
+                column = 0;
+                for chunk in &mut result {
+                    chunk.push(event.clone());
+                }
+            }
+            other => {
+                let end = matches!(other, Event::End(TagEnd::TableCell));
+                result.get_mut(column / capacity)?.push(other);
+                column += usize::from(end);
+            }
+        }
+    }
+    Some(result)
+}
+
+/// tui-markdown provides aligned, wrapped cells. Only touch the generated
+/// border spans of an isolated table. Box characters in a cell stay literal.
+fn frame_table(lines: &mut [Line<'static>]) {
+    let edge = Style::new().fg(colors().primary).bold();
+    let mut header = true;
+    for line in lines {
+        match line.spans.as_mut_slice() {
+            [rule] => {
+                let body = rule.content.starts_with('├') && !header;
+                if rule.content.starts_with('├') {
+                    header = false;
+                }
+                if body {
+                    let middle = rule.content.trim_matches(['├', '┤']).to_owned();
+                    *line = Line::from(vec![
+                        Span::styled("┠", edge),
+                        middle.fg(colors().muted),
+                        Span::styled("┨", edge),
+                    ]);
+                } else {
+                    rule.content = rule
+                        .content
+                        .chars()
+                        .map(|c| match c {
+                            '┌' => '┏',
+                            '┬' => '┯',
+                            '┐' => '┓',
+                            '├' => '┣',
+                            '┼' => '┿',
+                            '┤' => '┫',
+                            '└' => '┗',
+                            '┴' => '┷',
+                            '┘' => '┛',
+                            '─' => '━',
+                            other => other,
+                        })
+                        .collect::<String>()
+                        .into();
+                    rule.style = edge;
+                }
+            }
+            [left, .., right] => {
+                *left = Span::styled("┃", edge);
+                *right = Span::styled("┃", edge);
+            }
+            [] => {}
+        }
+    }
+}
+
 struct Layout {
     width: usize,
     margins: Vec<Margin>,
@@ -93,21 +181,37 @@ impl Layout {
         if events.is_empty() {
             return Some(());
         }
-        // Keep headings, emphasis, links and tables in the same renderer.
-        // Give tables the actual column budget inside lists and quotations.
-        let text = Options::new(MarkdownStyle)
-            .table_width(self.inner()?.min(240) as u16)
-            .render_events(events.drain(..));
-        let lines = text.lines.into_iter().map(|line| {
-            let style = text.style.patch(line.style);
-            let spans = line.spans.into_iter().map(|s| {
-                // Entities can introduce controls after the initial cleanup.
-                let content = crate::clean(&s.content).replace('\n', " ");
-                Span::styled(content, style.patch(s.style))
-            });
-            Line::from(spans.collect::<Vec<_>>())
-        });
-        self.block(lines.collect())
+        let width = self.inner()?.min(240);
+        let options = Options::new(MarkdownStyle)
+            .table_row_dividers(true)
+            .table_width(width as u16);
+        let table = matches!(events.first(), Some(Event::Start(Tag::Table(_))));
+        let chunks = if table {
+            table_panels(std::mem::take(events), width)?
+        } else {
+            vec![std::mem::take(events)]
+        };
+        for chunk in chunks {
+            let text = options.render_events(chunk);
+            let mut lines: Vec<_> = text
+                .lines
+                .into_iter()
+                .map(|line| {
+                    let style = text.style.patch(line.style);
+                    let spans = line.spans.into_iter().map(|s| {
+                        // Entities can introduce controls after the initial cleanup.
+                        let content = crate::clean(&s.content).replace('\n', " ");
+                        Span::styled(content, style.patch(s.style))
+                    });
+                    Line::from(spans.collect::<Vec<_>>())
+                })
+                .collect();
+            if table {
+                frame_table(&mut lines);
+            }
+            self.block(lines)?;
+        }
+        Some(())
     }
 
     fn quote(&mut self, kind: Option<BlockQuoteKind>) -> Option<()> {
@@ -160,6 +264,14 @@ pub(super) fn layout(source: &str, width: u16, deadline: Instant) -> Option<Vec<
             _ => {}
         }
         match event {
+            Event::Start(Tag::Table(_)) => {
+                output.flush(&mut events)?;
+                events.push(event);
+            }
+            Event::End(TagEnd::Table) => {
+                events.push(event);
+                output.flush(&mut events)?;
+            }
             Event::Start(Tag::List(start)) => {
                 output.flush(&mut events)?;
                 output.separate();

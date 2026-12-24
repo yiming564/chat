@@ -485,6 +485,41 @@ mod tests {
     }
 
     #[test]
+    fn markdown_tables_keep_heavy_edges_and_a_header_in_each_narrow_panel() {
+        let doc = Arc::new(Document::file(
+            "times.md",
+            "|站|At|\n|---|---:|\n|北|6|\n|南|12|".as_bytes(),
+        ));
+        let page = Page::layout(doc.clone(), 18, false);
+        let rows = page.visible(0, 12);
+        let text = rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            text,
+            "┏━━━━┯━━━━┓\n┃ 站 │ At ┃\n┣━━━━┿━━━━┫\n┃ 北 │  6 ┃\n┠────┼────┨\n┃ 南 │ 12 ┃\n┗━━━━┷━━━━┛"
+        );
+        for row in &rows {
+            for edge in [row.spans.first().unwrap(), row.spans.last().unwrap()] {
+                assert!(edge.style.add_modifier.contains(Modifier::BOLD));
+                assert_eq!(edge.style.fg, Some(colors().primary));
+            }
+        }
+        let page = Page::layout(doc, 10, false);
+        let rows = page.visible(0, 20);
+        assert!(rows.iter().all(|l| l.width() <= 10));
+        let text = rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(text.matches('┏').count(), 2);
+        assert!(text.contains("┃ 站 ┃") && text.contains("┃ At ┃") && text.contains("┃ 12 ┃"));
+    }
+
+    #[test]
     fn styled_wrap_keeps_words_and_code_gutters_together() {
         let lines = flow(vec![Line::from("left side window")], 11);
         assert_eq!(lines[0].to_string().trim_end(), "left side");

@@ -49,7 +49,7 @@ class Terminal:
             self.type(f"\x1b[<{button};{x+1};{y+1}m")
 
     def target(self, label, *, last=False, start=0):
-        self.until(label)
+        self.until(label, ready_when=lambda: any(label in "".join(r[start:]) for r in self.cells))
         rows = list(enumerate(self.cells))
         for y, row in reversed(rows) if last else rows:
             for x in range(start, len(row)):
@@ -214,9 +214,9 @@ def terminal_rooms(owner, peer):
         term.type("q")
         term.until("Message")
         term.type("\t\x1b[Z")
-        assert "RoomGreeting" in term.until("RoomGreeting")
+        term.message("RoomGreeting")
         term.type("\x1b[A")
-        term.until("OpenSesame")
+        term.message("OpenSesame")
         term.quit()
     print("PASS  TUI request, acceptance, group creation, invitations, roster and room switching", flush=True)
 
@@ -470,7 +470,6 @@ def interactions(work, env, chat, url):
 
 
 def graphics_check(a, b, room, picture):
-    import base64
     b("send-image", room, picture)
     env = dict(a.env, CHAT_IMAGES="auto")
     for key in ["TMUX", "TERM_PROGRAM", "LC_TERMINAL", "KONSOLE_VERSION", "WT_SESSION",
@@ -519,8 +518,8 @@ def graphics_check(a, b, room, picture):
         term.type("/images\r")
         term.until("Image previews · Unicode blocks")
         term.type("\x1bOS")
-        term.until("Image previews · off")
-        assert "Image PNG" in term.until("Image PNG")
+        screen = term.until("Image previews · off")
+        assert "Image PNG 96×60" in screen and not any(s in screen for s in "▀▄")
         term.type("\x1bOS")
         term.until("Image previews · Kitty")
         term.quit()
@@ -538,8 +537,8 @@ def reader_check(a, b, room, work):
     code.write_text('fn main() {\n    println!("Magnolia");\n}\n' +
                     "".join(f"// step {i:02}\n" for i in range(60)), encoding="utf-8")
     md = work / "midnight.md"
-    md.write_text("# Route notes\n\n**Platform** 4 · 月台\n\n- [x] Tickets\n\n"
-                  "| Stop | Time |\n| --- | --- |\n| Kent | 12:10 |\n\n"
+    md.write_text("# Route notes\n\n**Platform** 4 · 月台\n\n- [x] Tickets\n- item\n\n"
+                  "| Stop | Time |\n| --- | --- |\n| Kent | 12:10 |\n| Lake | 12:18 |\n\n"
                   "```rust\nfn board() {}\n```\n\n"
                   "![park](https://example.invalid/never-load.png)\n\n"
                   "&#27;]52;blocked\x07\n", encoding="utf-8")
@@ -583,7 +582,9 @@ def reader_check(a, b, room, work):
         screen = term.until("fn board()")
         assert "Route notes" in screen and "# Route notes" not in screen
         assert "Platform 4" in screen and "**Platform**" not in screen
-        assert "Kent" in screen and "Tickets" in screen
+        assert "☑ Tickets" in screen and "• item" in screen
+        assert "┃ Kent " in screen and "┃ Lake " in screen
+        assert all(glyph in screen for glyph in "┏┯┓┣┿┫┠┼┨┗┷┛")
         assert b"\x1b]52;blocked" not in term.raw
         term.click("R source")
         term.until("# Route notes")
@@ -604,5 +605,13 @@ def reader_check(a, b, room, work):
         term.until("PNG 960×600 · Unicode blocks")
         term.type("\x1b[D\x1b[D")
         term.until("Magnolia")
+        term.type("\x1b[C\x1b[C")
+        term.until("PNG 960×600 · Unicode blocks")
+        # Recall the open image from the sender. Its placeholder must occupy
+        # the final text row, without a cached thumbnail beneath it.
+        pos = b("history", room, "--limit", "1").split("\t")[0]
+        b("recall", room, pos)
+        assert "large-view.dat" not in term.until("Type a message")
+        assert term.message("[recalled]")[1] == term.height - 6
         term.quit()
     print("PASS  original image resizes, code and Markdown styling, source toggle, adjacent messages, cancellation and scrolling", flush=True)

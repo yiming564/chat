@@ -352,8 +352,12 @@ impl Graphics {
         if choices.is_empty() || size.width == 0 || size.height == 0 {
             return;
         }
-        self.cache
-            .retain(|position, _| messages.iter().any(|m| m.position == *position));
+        // A recall keeps its delivery position but drops the attachment.
+        self.cache.retain(|position, _| {
+            messages
+                .iter()
+                .any(|m| m.position == *position && m.original.is_some())
+        });
         for m in messages {
             let Some(preview) = m.original.as_ref().and_then(|file| file.preview()) else {
                 continue;
