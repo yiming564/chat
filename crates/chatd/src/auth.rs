@@ -6,7 +6,6 @@ use anyhow::{Context, Result, ensure};
 use chat_protocol::{api::*, crypto::*, identity::*, *};
 use minicbor::{Decode, Encode};
 use redis::AsyncCommands;
-use uuid::Uuid;
 
 #[derive(Clone, Copy, Encode, Decode)]
 pub struct Session {
@@ -59,7 +58,7 @@ impl Session {
     }
 }
 
-fn key(prefix: &str, secret: Token) -> String {
+pub(super) fn key(prefix: &str, secret: impl Encode<()>) -> String {
     format!("chat:{prefix}:{}", format_bytes(&hash(prefix, secret)[..]))
 }
 
@@ -88,34 +87,32 @@ impl App {
     }
 
     pub async fn challenge(&self, login: Login) -> Result<Challenge> {
-        let (account, slot) = match &login {
+        let raw: Option<Vec<u8>> = match &login {
             Login::Password(name) => {
                 username(name)?;
                 self.throttle(&format!("unlock:{name}"), 30, 60).await?;
-                let raw: Option<Vec<u8>> = sqlx::query_scalar(
+                sqlx::query_scalar(
                     "SELECT vault FROM accounts WHERE username=$1 AND vault IS NOT NULL",
                 )
                 .bind(name)
                 .fetch_optional(&self.db)
-                .await?;
-                let vault: Signed<Vault> = unpack(&raw.ok_or_else(unauthorized)?)?;
-                (vault.body.identity.id, Some(vault.body.slot.kdf))
+                .await?
             }
             Login::Device(id) => {
-                let user: Option<Uuid> =
-                    sqlx::query_scalar("SELECT account FROM devices WHERE id=$1 AND active")
-                        .bind(id.uuid())
-                        .fetch_optional(&self.db)
-                        .await?;
-                let user = user.ok_or_else(unauthorized)?.try_into()?;
-                let slot = self.vault(user).await?.body.slot.kdf;
-                (user, Some(slot))
+                sqlx::query_scalar(
+                    "SELECT a.vault FROM devices d JOIN accounts a ON a.id=d.account
+                 WHERE d.id=$1 AND d.active AND a.vault IS NOT NULL",
+                )
+                .bind(id.uuid())
+                .fetch_optional(&self.db)
+                .await?
             }
         };
+        let vault: Signed<Vault> = unpack(&raw.ok_or_else(unauthorized)?)?;
         let challenge = Challenge {
             login,
-            account,
-            slot,
+            account: vault.body.identity.id,
+            slot: Some(vault.body.slot.kdf),
             nonce: random().into(),
             expires: now() + CHALLENGE_TTL,
         };
@@ -141,22 +138,21 @@ impl App {
         );
         let (verifier, device, vault) = match body.login {
             Login::Device(id) => {
-                ensure!(
-                    body.slot.as_ref() == Some(&self.vault(body.account).await?.body.slot.kdf),
-                    unauthorized()
-                );
-                let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-                    "SELECT public FROM devices WHERE id=$1 AND active AND account=$2",
+                let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+                    "SELECT d.public,a.vault FROM devices d JOIN accounts a ON a.id=d.account
+                     WHERE d.id=$1 AND d.active AND d.account=$2",
                 )
                 .bind(id.uuid())
                 .bind(body.account.uuid())
                 .fetch_optional(&self.db)
                 .await?;
-                (
-                    unpack::<Device>(&bytes.ok_or_else(unauthorized)?)?.key,
-                    Some(id),
-                    None,
-                )
+                let (public, vault) = row.ok_or_else(unauthorized)?;
+                let vault: Signed<Vault> = unpack(&vault)?;
+                ensure!(
+                    body.slot.as_ref() == Some(&vault.body.slot.kdf),
+                    unauthorized()
+                );
+                (unpack::<Device>(&public)?.key, Some(id), None)
             }
             Login::Password(_) => {
                 let vault = self.vault(body.account).await?.body;

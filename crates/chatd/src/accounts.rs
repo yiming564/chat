@@ -246,8 +246,8 @@ impl App {
 
     pub async fn profile(&self, session: Session, profile: Signed<Profile>) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        let (bytes, head): (Vec<u8>, Vec<u8>) =
-            sqlx::query_as("SELECT profile,head FROM accounts WHERE id=$1 FOR UPDATE")
+        let (serial, head): (i64, Vec<u8>) =
+            sqlx::query_as("SELECT profile_serial,head FROM accounts WHERE id=$1 FOR UPDATE")
                 .bind(session.user.uuid())
                 .fetch_one(&mut *tx)
                 .await?;
@@ -257,11 +257,7 @@ impl App {
             p.actor.user == session.user
                 && p.actor.device == device.id
                 && head == p.actor.head[..]
-                && unpack::<Signed<Profile>>(&bytes)?
-                    .body
-                    .serial
-                    .checked_add(1)
-                    == Some(p.serial),
+                && u64::try_from(serial)?.checked_add(1) == Some(p.serial),
             conflict("profile changed")
         );
         label(&p.display)?;
@@ -327,26 +323,36 @@ impl App {
             .execute(&mut *tx)
             .await?;
         let mut pages = BTreeMap::new();
-        for row in sqlx::query("SELECT id,identity,revision,profile,head FROM accounts WHERE id=ANY($1) AND vault IS NOT NULL")
-            .bind(&ids).fetch_all(&mut *tx).await?{
-            let id: Uuid=row.try_get("id")?;
-            let head: [u8;64]=row.try_get::<&[u8],_>("head")?.try_into()?;
-            pages.insert(id,DirectoryPage {
-                identity:unpack(row.try_get("identity")?)?,
-                profile:unpack(row.try_get("profile")?)?,
-                records:Vec::new(),
-                total:row.try_get::<i64,_>("revision")? as u64,
-                head:head.into(),
-            });
+        let rows = sqlx::query(
+            "SELECT id,identity,revision,profile,head FROM accounts
+             WHERE id=ANY($1) AND vault IS NOT NULL",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in rows {
+            let id: Uuid = row.try_get("id")?;
+            let head: [u8; 64] = row.try_get::<&[u8], _>("head")?.try_into()?;
+            pages.insert(
+                id,
+                DirectoryPage {
+                    identity: unpack(row.try_get("identity")?)?,
+                    profile: unpack(row.try_get("profile")?)?,
+                    records: Vec::new(),
+                    total: u64::try_from(row.try_get::<i64, _>("revision")?)?,
+                    head: head.into(),
+                },
+            );
         }
         ensure!(pages.len() == ids.len(), missing());
         let events: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
             "SELECT e.account,e.event FROM unnest($1::uuid[],$2::bigint[]) AS c(id,pos)
              JOIN device_events e ON e.account=c.id AND e.revision>c.pos
-             ORDER BY account,revision LIMIT 128",
+             ORDER BY account,revision LIMIT $3",
         )
         .bind(&ids)
         .bind(&offsets)
+        .bind(MAX_PAGE as i64)
         .fetch_all(&mut *tx)
         .await?;
         for (id, event) in events {

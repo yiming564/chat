@@ -15,6 +15,7 @@
 
 - TUI account arguments require `@username`. Tab completes commands and people. Mentions in messages show the display name and muted handle. CLI usernames are unchanged.
 - Markdown previews now use bullets, hanging indents, task markers, nested code highlighting, heavy bars for quotes and alerts, framed tables with heavy header rules, and link hover. Plain chat messages stay in the timeline.
+- Room sync stages new events and updates only affected device sessions. The relay reuses the protocol's page limits and fetches device login data in fewer queries.
 - Existing profiles build a message index on first unlock. Older binaries cannot reopen upgraded local data. There is no server database migration.
 
 ## 0.3.1 - 2026-12-24

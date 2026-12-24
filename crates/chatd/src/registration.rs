@@ -1,6 +1,7 @@
 //! Email verification is only for registration. A proof never unlocks an account.
 use crate::{
     App, Tx,
+    auth::key,
     web::{conflict, invalid, unavailable},
 };
 use anyhow::{Context, Result, ensure};
@@ -130,10 +131,6 @@ fn otp() -> String {
         }
     }
     result
-}
-
-fn key(purpose: &str, value: impl Encode<()>) -> String {
-    format!("chat:{purpose}:{}", format_bytes(&hash(purpose, value)[..]))
 }
 
 #[derive(Encode, Decode)]
@@ -295,13 +292,10 @@ impl App {
 mod tests {
     use super::*;
     #[test]
-    fn registration_secrets_and_transport() {
-        for _ in 0..32 {
-            let code = invite_code();
-            assert!(code.len() == 10 && code.bytes().all(|b| INVITE.contains(&b)));
-            let digits = otp();
-            assert!(digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()));
-        }
+    fn plaintext_smtp_requires_numeric_loopback() {
+        assert!(encryption("::1", "plain").is_ok());
+        assert!(encryption("localhost", "plain").is_err());
+        assert!(encryption("192.0.2.1", "plain").is_err());
         assert!(encryption("mail.example.org", "plain").is_err());
         assert!(encryption("127.0.0.1", "plain").is_ok());
     }

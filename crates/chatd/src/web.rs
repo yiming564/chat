@@ -218,7 +218,8 @@ async fn socket_loop(mut socket: WebSocket, app: App, token: Token) {
     let Ok(session) = app.authorize(token).await else {
         return;
     };
-    let mut ping = tokio::time::interval(Duration::from_secs(20));
+    let period = Duration::from_secs(20);
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     let hint = Message::Binary(pack(Hint::Sync).into());
     if socket.send(hint.clone()).await.is_err() {
         return;

@@ -71,7 +71,7 @@ impl App {
             conflict("prekey recipients changed")
         );
         s.lock(&mut tx).await?;
-        let mut rows:Vec<(Uuid,Vec<u8>)>=sqlx::query_as(
+        let mut rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
             "WITH chosen AS (
                SELECT chosen.id FROM unnest($1::uuid[]) AS d(device_id)
                CROSS JOIN LATERAL (SELECT id FROM prekeys WHERE device=d.device_id ORDER BY id LIMIT 1) chosen
@@ -125,8 +125,9 @@ impl App {
         let room = rooms::locked(&mut tx, b.room).await?;
         let encoded = pack(&packet);
         // Serialize same-room retries before checking the idempotency key.
-        let duplicate:Option<Vec<u8>>=sqlx::query_scalar(
-            "SELECT m.packet FROM messages m JOIN periods p ON p.id=m.period WHERE m.id=$1 AND p.device=$2")
+        let duplicate: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT m.packet FROM messages m JOIN periods p ON p.id=m.period WHERE m.id=$1 AND p.device=$2",
+        )
             .bind(h.id.uuid()).bind(s.device()?.uuid()).fetch_optional(&mut *tx).await?;
         if let Some(previous) = duplicate {
             ensure!(previous == encoded, conflict("message ID reused"));
@@ -189,7 +190,13 @@ impl App {
             );
             crate::attachments::commit(&mut tx, device.id, room.id, h.id, file).await?;
         }
-        let visible: Vec<Uuid> = room.members.keys().map(|id| id.uuid()).collect();
+        // Pending direct requests include the invitee in key distribution,
+        // but only members get inbox positions until the request is accepted.
+        let visible = if recipients.len() == room.members.len() {
+            recipients
+        } else {
+            room.members.keys().map(|id| id.uuid()).collect()
+        };
         sqlx::query(
             "WITH inbox AS (
                 UPDATE accounts SET delivered=delivered+1 WHERE id=ANY($1) RETURNING id,delivered
@@ -205,14 +212,21 @@ impl App {
     }
 
     pub async fn pull(&self, s: Session, after: u64) -> Result<Vec<Delivery>> {
-        let rows:Vec<(i64,Vec<u8>)>=sqlx::query_as(
+        // Leave room in the CBOR frame for delivery positions and envelopes.
+        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
             "WITH page AS (
                SELECT d.position,m.packet FROM deliveries d JOIN messages m ON m.id=d.message
-               WHERE d.account=$1 AND d.position>$2 ORDER BY d.position LIMIT 128
+               WHERE d.account=$1 AND d.position>$2 ORDER BY d.position LIMIT $3
              ) SELECT position,packet FROM (
                SELECT position,packet,sum(octet_length(packet)) OVER (ORDER BY position) AS bytes FROM page
-             ) bounded WHERE bytes<=3145728 ORDER BY position")
-            .bind(s.user.uuid()).bind(i64::try_from(after)?).fetch_all(&self.db).await?;
+             ) bounded WHERE bytes<=$4::bigint ORDER BY position",
+        )
+        .bind(s.user.uuid())
+        .bind(i64::try_from(after)?)
+        .bind(MAX_PAGE as i64)
+        .bind((MAX_FRAME * 3 / 4) as i64)
+        .fetch_all(&self.db)
+        .await?;
         rows.into_iter()
             .map(|(position, bytes)| {
                 Ok(Delivery {
@@ -224,9 +238,10 @@ impl App {
     }
 
     pub async fn materials(&self, s: Session, period: Id) -> Result<Materials> {
-        let raw:Option<Vec<u8>>=sqlx::query_scalar(
+        let raw: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT p.certificate FROM periods p WHERE p.id=$1 AND EXISTS (
-                SELECT 1 FROM messages m JOIN deliveries d ON m.id=d.message WHERE m.period=p.id AND d.account=$2)")
+                SELECT 1 FROM messages m JOIN deliveries d ON m.id=d.message WHERE m.period=p.id AND d.account=$2)",
+        )
             .bind(period.uuid()).bind(s.user.uuid()).fetch_optional(&self.db).await?;
         let certificate = unpack(&raw.ok_or_else(missing)?)?;
         let archive = batches::read(self, period.uuid(), s.user, false)

@@ -125,17 +125,29 @@ pub async fn finish<T: Item + for<'a> minicbor::Decode<'a, ()>>(
     account: Id,
     check: impl Fn(&Part<T>) -> Result<()>,
 ) -> Result<()> {
-    let changed=sqlx::query("UPDATE batches SET committed=true WHERE id=$1 AND owner_device=$2 AND purpose=$3 AND NOT committed")
-        .bind(batch.uuid()).bind(owner.uuid()).bind(T::KIND).execute(&mut **tx).await?;
+    let changed = sqlx::query(
+        "UPDATE batches SET committed=true
+         WHERE id=$1 AND owner_device=$2 AND purpose=$3 AND NOT committed",
+    )
+    .bind(batch.uuid())
+    .bind(owner.uuid())
+    .bind(T::KIND)
+    .execute(&mut **tx)
+    .await?;
     ensure!(
         changed.rows_affected() == 1,
         conflict("missing or committed distribution")
     );
     let mut cursor = -1i64;
     loop {
-        let rows:Vec<(i64,Vec<u8>)>=sqlx::query_as(
-            "SELECT ordinal,part FROM parts WHERE batch=$1 AND ordinal>$2 ORDER BY ordinal LIMIT 128")
-            .bind(batch.uuid()).bind(cursor).fetch_all(&mut **tx).await?;
+        let rows: Vec<(i64,Vec<u8>)> = sqlx::query_as(
+            "SELECT ordinal,part FROM parts WHERE batch=$1 AND ordinal>$2 ORDER BY ordinal LIMIT $3",
+        )
+        .bind(batch.uuid())
+        .bind(cursor)
+        .bind(MAX_PAGE as i64)
+        .fetch_all(&mut **tx)
+        .await?;
         for (index, bytes) in &rows {
             let part: Part<T> = unpack(bytes)?;
             ensure!(
