@@ -328,7 +328,9 @@ fn markdown(source: &str, width: u16, deadline: Instant) -> Option<Vec<Line<'sta
                 if !tag.is_empty() {
                     lines.push(Line::from(vec![
                         "╭ ".fg(ACCENT),
-                        super::render::truncate(tag, 32).fg(MUTED).bold(),
+                        super::render::truncate(&crate::clean(tag), 32)
+                            .fg(MUTED)
+                            .bold(),
                     ]));
                 }
                 lines.extend(highlight(&code, syntax, false, deadline));
@@ -374,19 +376,41 @@ pub fn row<'a>(text: &'a str, breaks: &[u32], index: usize) -> &'a str {
 fn flow(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
     let mut result = Vec::new();
     for line in lines {
+        if line.width() <= width {
+            result.push(line);
+            continue;
+        }
+        // Keep a code gutter on wrapped rows. In prose, prefer breaking
+        // before a word and only split long tokens at grapheme boundaries.
+        let indent = line
+            .spans
+            .first()
+            .filter(|s| s.content.ends_with("│ ") && s.width() < width)
+            .map_or(0, Span::width);
         let mut row = Line::default();
         let mut used = 0;
         for span in line.spans {
             let mut start = 0;
+            let mut words = span.content.split_word_bound_indices().peekable();
             for (i, g) in span.content.grapheme_indices(true) {
                 let cells = g.width();
-                if used > 0 && used + cells > width {
+                let mut needed = cells;
+                if let Some((_, word)) = words.next_if(|&(start, _)| start == i) {
+                    let length = word.width();
+                    if length <= width.saturating_sub(indent) {
+                        needed = length;
+                    }
+                }
+                if used > indent && used + needed > width {
                     if start < i {
                         row.push_span(Span::styled(span.content[start..i].to_owned(), span.style));
                     }
                     result.push(std::mem::take(&mut row));
+                    if indent > 0 {
+                        row.push_span(format!("{:>indent$}", "│ ").fg(MUTED));
+                    }
                     start = i;
-                    used = 0;
+                    used = indent;
                 }
                 used += cells;
             }
@@ -497,6 +521,23 @@ mod tests {
         assert!(lines.iter().all(|l| l.width() <= 19));
         assert!(lines[0].spans.len() > 3);
         assert!(lines[0].to_string().starts_with("1 │ fn"));
+    }
+
+    #[test]
+    fn styled_wrap_keeps_words_and_code_gutters_together() {
+        let lines = flow(vec![Line::from("left side window")], 11);
+        assert_eq!(lines[0].to_string().trim_end(), "left side");
+        assert_eq!(lines[1].to_string(), "window");
+        let lines = flow(
+            vec![Line::from(vec![
+                "3 │ ".fg(MUTED),
+                "abcde你好世界".fg(ACCENT),
+            ])],
+            11,
+        );
+        assert!(lines.iter().all(|l| l.width() <= 11));
+        assert!(lines[1].to_string().starts_with("  │ "));
+        assert_eq!(lines[1].spans.last().unwrap().style.fg, Some(ACCENT));
     }
 
     #[test]

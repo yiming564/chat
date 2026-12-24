@@ -305,6 +305,13 @@ def interactions(work, env, chat, url):
         term.type("\x1b0")
         term.until("F1 help")
         assert grip() == 26
+        # The left border of the timeline is also part of the divider.
+        term.type("\x1b[<0;28;15M\x1b[<32;9;16M")
+        term.until("Rooms · 16 · Alt+0 reset")
+        assert grip() == 15
+        term.type("\x1b[<0;9;15m\x1b0")
+        term.until("F1 help")
+        assert grip() == 26
         assert term.probed
         term.type("\x1b[200~" + r'"C:\Users\Lin Yu\From home.png"' + "\x1b[201~")
         term.until("Path unavailable here")
@@ -387,6 +394,12 @@ def interactions(work, env, chat, url):
         term.until("发送附件")
         term.type("y")
         term.until("图片格式不支持")
+        a("send-file", room, note)
+        term.click("small note.txt · 文件", last=True)
+        term.until("纯文本 · UTF-8")
+        assert "另存为" in term.until("Uploaded over terminal paste")
+        term.click("关闭")
+        term.until("输入消息")
         term.quit()
     graphics_check(a, b, room, picture)
     reader_check(a, b, room, work)

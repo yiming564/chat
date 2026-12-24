@@ -245,19 +245,28 @@ impl Reader {
         let row = |y| Rect::new(inner.x, y, inner.width, 1);
         let width = usize::from(inner.width);
         let mut y = inner.y;
-        let time = &self.timestamp;
+        let time = self.timestamp.as_str();
         let sender = if width >= time.width() + 12 {
             let user = truncate(&self.sender, width - time.width() - 3);
             Line::from(vec![user.fg(ACCENT).bold(), format!(" · {time}").fg(MUTED)])
         } else {
+            let (date, detail) = if time.width() > width {
+                time.split_once(' ').unwrap_or(("", time))
+            } else {
+                ("", time)
+            };
+            let suffix = if date.is_empty() {
+                String::new()
+            } else {
+                format!(" · {date}")
+            };
+            let user = truncate(&self.sender, width.saturating_sub(suffix.width()));
             frame.render_widget(
-                Paragraph::new(truncate(&self.sender, width))
-                    .fg(ACCENT)
-                    .bold(),
+                Line::from(vec![user.fg(ACCENT).bold(), suffix.fg(MUTED)]),
                 row(y),
             );
             y += 1;
-            Line::from(time.as_str()).fg(MUTED)
+            Line::from(detail).fg(MUTED)
         };
         frame.render_widget(Paragraph::new(sender), row(y));
         y += 1;
@@ -316,6 +325,9 @@ impl Reader {
                 note(frame, area, &state, ACCENT);
             }
             Content::Notice(text, color) => note(frame, area, text, *color),
+            Content::Document(_) if matches!(self.file, Some((_, 0))) => {
+                note(frame, area, tr("Empty file", "空文件"), MUTED);
+            }
             Content::Document(_) if let Some(page) = &self.page => {
                 *offset = (*offset).min(page.len().saturating_sub(self.height));
                 let visible = page.visible(*offset, self.height);

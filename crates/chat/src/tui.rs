@@ -491,6 +491,7 @@ mod tests {
         ui.key(KeyEvent::new(KeyCode::F(3), Mod::NONE));
         ui.key(KeyEvent::new(KeyCode::Left, Mod::NONE));
         assert!(frame(&mut ui, 92, 24).contains("00:00:38 UTC+05:30"));
+        assert!(frame(&mut ui, 28, 10).contains("00:00:38 UTC+05:30"));
     }
 
     #[test]
