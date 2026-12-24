@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | Windows | Intel 或 AMD x64 | `windows-x86_64.zip` |
 | macOS | Apple 芯片 | `macos-aarch64.tar.gz` |
-| macOS | Intel | `macos-x86_64.tar.gz` |
 | Linux | Intel 或 AMD x64 | `linux-x86_64.tar.gz` |
 | Linux | ARM64 | `linux-aarch64.tar.gz` |
 

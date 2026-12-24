@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build or verify the ten native release archives. Only the standard library is needed."""
+"""Build or verify the native release archives. Only the standard library is needed."""
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     "linux-x86_64": "x86_64-unknown-linux-gnu",
     "linux-aarch64": "aarch64-unknown-linux-gnu",
-    "macos-x86_64": "x86_64-apple-darwin",
     "macos-aarch64": "aarch64-apple-darwin",
     "windows-x86_64": "x86_64-pc-windows-msvc",
 }
@@ -46,7 +45,7 @@ def machine(data):
     if data[:6] == b"\x7fELF\x02\x01":
         return {62: "linux-x86_64", 183: "linux-aarch64"}.get(struct.unpack_from("<H", data, 18)[0])
     if data[:4] == b"\xcf\xfa\xed\xfe":
-        return {0x1000007: "macos-x86_64", 0x100000c: "macos-aarch64"}.get(struct.unpack_from("<I", data, 4)[0])
+        return "macos-aarch64" if struct.unpack_from("<I", data, 4)[0] == 0x100000c else None
     if data[:2] == b"MZ":
         start = struct.unpack_from("<I", data, 0x3c)[0]
         if data[start:start + 6] == b"PE\0\0\x64\x86":

@@ -22,7 +22,7 @@
 > [!WARNING]
 > **Experimental and unaudited.** Use test accounts and non-sensitive data. The hybrid messaging protocol needs independent review. Someone with your account password can recover your stored history. If you forget that password, the administrator cannot reset it.
 
-**[Download the latest release](https://github.com/yiming564/chat/releases/latest)** for Windows x64, macOS on Intel or Apple silicon, and Linux on x64 or ARM64. Choose `chat` for the terminal or `chatd` for the server. [Check the archive and connect](docs/install.md).
+**[Download the latest release](https://github.com/yiming564/chat/releases/latest)** for Windows x64, macOS on Apple silicon, and Linux on x64 or ARM64. Choose `chat` for the terminal or `chatd` for the server. [Check the archive and connect](docs/install.md).
 
 ## What you can do
 

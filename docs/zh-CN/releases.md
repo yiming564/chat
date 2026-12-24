@@ -41,4 +41,4 @@ feat(api)!: remove the legacy export endpoint
 2. 审阅新增 [ADR](adrs/README.md)，在索引中记录首次发布版本，执行相关检查并核对发布差异。
 3. 将版本、更新日志和索引一起提交，例如 `chore(release): 1.5.0`。这是**发布提交**，所有首次包含的 ADR 至此冻结。
 4. 仅当分支顶端为引入或推进项目语义版本的获批发布提交时才推送。若项目使用发布标签，将匹配标签指向该提交。之后的工作在下一次获批的版本变更之前留在本地。
-5. 用 `git push --atomic origin main refs/tags/v<版本号>` 一起推送 `main` 和对应的附注标签 `v<版本号>`。跟进[构建和发布任务](development.md#原生程序包和-github-releases)，验证公开 Release、十个程序包、校验和以及两个 GHCR 标签。上传失败后可从草稿续传。不要移动已发布的标签或覆盖公开的程序包。
+5. 用 `git push --atomic origin main refs/tags/v<版本号>` 一起推送 `main` 和对应的附注标签 `v<版本号>`。跟进[构建和发布任务](development.md#原生程序包和-github-releases)，验证公开 Release、八个程序包、校验和以及两个 GHCR 标签。上传失败后可从草稿续传。不要移动已发布的标签或覆盖公开的程序包。

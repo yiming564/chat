@@ -6,6 +6,7 @@ from unittest.mock import patch
 import contextlib
 import io
 import json
+import re
 import shutil
 import struct
 import sys
@@ -58,10 +59,20 @@ class ReleaseChecks(TestCase):
             for program in package.PROGRAMS:
                 archive(self.root, platform, program)
 
+    def test_matrix_matches_release_targets(self):
+        expected = {"linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64"}
+        workflow = (package.ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+        platforms = re.findall(r"^ +- platform: ([\w-]+)$", workflow, re.MULTILINE)
+        self.assertCountEqual(platforms, expected)
+        self.assertEqual(set(package.TARGETS), expected)
+        archive(self.root, "macos-x86_64", "chat")
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            package.check(self.root)
+
     def test_incomplete_or_mismatched_archives(self):
         package.check(self.root)
         manifest = self.root / "SHA256SUMS"
-        self.assertEqual(len(manifest.read_text().splitlines()), 10)
+        self.assertEqual(len(manifest.read_text().splitlines()), 8)
         package.check(self.root)
         manifest.write_text("corrupt")
         with self.assertRaisesRegex(ValueError, "checksums"):

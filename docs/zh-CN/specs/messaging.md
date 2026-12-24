@@ -21,7 +21,7 @@
 - 使用[混合密码套件](../adrs/0003-hybrid-messaging.md)和成熟的库。通过 HTTP(S) 传输 CBOR。仅回环允许明文 HTTP。
 - 服务端数据库只用 PostgreSQL，所有主键为 UUIDv7。键值存储使用 Valkey。
 - `chatd` 提供 Docker 和 systemd 两种[部署方式](../adrs/0008-terminal-interaction.md)。Rust 客户端 `chat` 在同一个可执行程序内提供 CLI 和 TUI。服务端只监听回环，HTTPS 由外部反向代理终止。
-- 为 Windows x64、macOS Intel 与 Apple 芯片、Linux x64 和 ARM64 发布两个程序的[原生包](../install.md)。附校验和与双语说明。
+- 为 Windows x64、macOS（Apple 芯片）、Linux x64 和 ARM64 发布两个程序的[原生包](../install.md)。附校验和与双语说明。
 - 默认进入 TUI。支持注册、登录、不同进程多账号同时在线、键鼠操作、斜杠命令补全、确认后拖放上传、图片预览、未读提示、群操作和身份核验。CLI 支持注册登录、撤销、恢复和脚本化收发。两种模式均根据终端语言环境显示英文或简体中文。
 - 同一天内同一发送者的连续消息只显示一次用户名。不同发送者之间空一行，每条消息显示本地时间。按需显示完整日期、秒和时区偏移。
 

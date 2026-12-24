@@ -4,11 +4,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- Publish eight native archives and `SHA256SUMS` without waiting for an Intel Mac runner. The first downloadable build includes the 0.3.0 message reader, resizable sidebar and terminal image fixes. Existing 0.2.0 and 0.3.0 profiles and databases need no migration.
+
 ## 0.3.0 - 2026-12-24
 
 ### Added
 
-- Native client and server packages for Windows x64, macOS on Intel and Apple silicon, and Linux on x64 and ARM64. GitHub Releases include SHA-256 checksums.
+- Native packaging for the client and server on Windows, macOS and Linux. This tag did not produce a GitHub Release.
 - A draggable room sidebar with keyboard resizing and tighter spacing in account, attachment and transfer views.
 - A message reader with verified original images, highlighted code, formatted Markdown, plain text and short binary previews. Press R for source and F4 for another image renderer.
 

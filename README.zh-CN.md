@@ -22,7 +22,7 @@
 > [!WARNING]
 > **实验版本，尚未经独立安全审计。** 请使用测试账号和非敏感数据。自定义混合密码协议仍需独立审查。拿到账户密码的人可以恢复服务端保存的历史。忘记唯一的密码后，管理员也无法帮你重置。
 
-**[下载最新版本](https://github.com/yiming564/chat/releases/latest)**，支持 Windows x64、macOS Intel 或 Apple 芯片、Linux x64 或 ARM64。终端客户端选 `chat`，服务端选 `chatd`。[校验程序包并连接](docs/zh-CN/install.md)。
+**[下载最新版本](https://github.com/yiming564/chat/releases/latest)**，支持 Windows x64、macOS（Apple 芯片）、Linux x64 或 ARM64。终端客户端选 `chat`，服务端选 `chatd`。[校验程序包并连接](docs/zh-CN/install.md)。
 
 ## 能做什么
 

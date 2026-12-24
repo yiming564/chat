@@ -21,7 +21,7 @@ Run a single-domain messaging service and use it from a Rust terminal client on 
 - Use the [hybrid messaging suite](../adrs/0003-hybrid-messaging.md) and established libraries. Use HTTP(S) with CBOR bodies. Allow cleartext HTTP only over loopback.
 - Use PostgreSQL as the only server database, UUIDv7 primary keys and Valkey for key-value storage.
 - Provide Docker and systemd [deployment options](../adrs/0008-terminal-interaction.md) for `chatd` and one Rust executable `chat` with CLI and TUI modes. The service listens on loopback only. An external reverse proxy terminates HTTPS.
-- Publish [native packages](../install.md) for both programs on Windows x64, macOS Intel and Apple silicon, and Linux x64 and ARM64. Include checksums and bilingual notes.
+- Publish [native packages](../install.md) for both programs on Windows x64, macOS on Apple silicon, and Linux x64 and ARM64. Include checksums and bilingual notes.
 - Open the TUI by default. Support registration, login, simultaneous accounts in separate processes, keyboard and mouse control, slash-command completion, file drops with confirmation, image previews, unread counts, group operations and identity verification. The CLI supports setup, revocation, recovery and scripted messaging. Both modes follow the terminal locale with English and Simplified Chinese.
 - Show the sender once per consecutive group of messages per day. Use a blank line between senders and a local time on each message. Show the full date, seconds and zone offset on demand.
 

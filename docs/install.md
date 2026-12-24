@@ -8,7 +8,6 @@ Download the archive for your machine from [GitHub Releases](https://github.com/
 | --- | --- | --- |
 | Windows | Intel or AMD x64 | `windows-x86_64.zip` |
 | macOS | Apple silicon | `macos-aarch64.tar.gz` |
-| macOS | Intel | `macos-x86_64.tar.gz` |
 | Linux | Intel or AMD x64 | `linux-x86_64.tar.gz` |
 | Linux | ARM64 | `linux-aarch64.tar.gz` |
 

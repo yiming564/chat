@@ -25,7 +25,7 @@ def notes():
 
 [Download and verify]({link}/install.md) · [Client guide]({link}/client.md) · [Server setup]({link}/deploy.md)
 
-Choose `chat` for the terminal client or `chatd` for the relay. Each has Windows x64, macOS Intel and Apple silicon, and Linux x64 and ARM64 packages. Check the archive against `SHA256SUMS`. Windows binaries have no Authenticode signature. macOS binaries have no Developer ID signature or notarization.
+Choose `chat` for the terminal client or `chatd` for the relay. Each has Windows x64, macOS on Apple silicon, and Linux x64 and ARM64 packages. Check the archive against `SHA256SUMS`. Windows binaries have no Authenticode signature. macOS binaries have no Developer ID signature or notarization.
 
 **Experimental and unaudited.** Use non-sensitive test data.
 
@@ -35,7 +35,7 @@ Choose `chat` for the terminal client or `chatd` for the relay. Each has Windows
 
 [下载与校验]({link}/zh-CN/install.md) · [客户端指南]({link}/zh-CN/client.md) · [服务端部署]({link}/zh-CN/deploy.md)
 
-终端客户端选 `chat`，服务端选 `chatd`。两者分别提供 Windows x64、macOS Intel 和 Apple 芯片、Linux x64 和 ARM64 程序包。请对照 `SHA256SUMS` 校验。Windows 版本没有 Authenticode 签名，macOS 版本没有 Developer ID 签名和公证。
+终端客户端选 `chat`，服务端选 `chatd`。两者分别提供 Windows x64、macOS（Apple 芯片）、Linux x64 和 ARM64 程序包。请对照 `SHA256SUMS` 校验。Windows 版本没有 Authenticode 签名，macOS 版本没有 Developer ID 签名和公证。
 
 **实验版本，未经审计。** 请使用非敏感测试数据。
 
