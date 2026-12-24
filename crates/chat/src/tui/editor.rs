@@ -3,6 +3,7 @@ use chat_protocol::MAX_TEXT;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mod};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use zeroize::Zeroize;
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -10,7 +11,24 @@ pub(super) struct Editor {
     cursor: usize,
 }
 
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.text.zeroize();
+    }
+}
+
 impl Editor {
+    pub fn from(text: &str) -> Self {
+        let mut editor = Self::default();
+        editor.insert(text);
+        editor
+    }
+
+    pub fn take(&mut self) -> String {
+        self.cursor = 0;
+        std::mem::take(&mut self.text)
+    }
+
     pub fn insert(&mut self, value: &str) -> bool {
         if self.text.len().saturating_add(value.len()) > MAX_TEXT {
             return false;
@@ -73,31 +91,56 @@ impl Editor {
     }
 
     /// Crop from the left when the cursor moves past the right edge.
-    pub fn visible(&self, width: u16) -> (String, u16) {
+    fn origin(&self, width: u16, masked: bool) -> (usize, u16) {
         let mut left = 0;
         let mut start = self.cursor;
         for (position, cluster) in self.text[..self.cursor].grapheme_indices(true).rev() {
-            let span = cluster.width().max(1);
+            let span = if masked { 1 } else { cluster.width().max(1) };
             if left + span >= width as usize {
                 break;
             }
             left += span;
             start = position;
         }
+        (start, left as u16)
+    }
+
+    pub fn move_to(&mut self, width: u16, column: u16, masked: bool) {
+        let (start, _) = self.origin(width, masked);
+        let mut left = 0;
+        self.cursor = start;
+        for cluster in self.text[start..].graphemes(true) {
+            let span = if masked { 1 } else { cluster.width().max(1) };
+            if left + span > column as usize {
+                break;
+            }
+            self.cursor += cluster.len();
+            left += span;
+        }
+    }
+
+    pub fn visible(&self, width: u16) -> (String, u16) {
+        self.display(width, false)
+    }
+
+    pub fn display(&self, width: u16, masked: bool) -> (String, u16) {
+        let (start, left) = self.origin(width, masked);
         let mut shown = String::new();
         let mut used = 0;
         for cluster in self.text[start..].graphemes(true) {
-            used += cluster.width().max(1);
+            used += if masked { 1 } else { cluster.width().max(1) };
             if used > width as usize {
                 break;
             }
-            if cluster == "\n" {
+            if masked {
+                shown.push('•');
+            } else if cluster == "\n" {
                 shown.push('↵');
             } else {
                 shown.push_str(cluster);
             }
         }
-        (shown, left as u16)
+        (shown, left)
     }
 }
 
@@ -106,6 +149,18 @@ mod tests {
     use super::*;
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, Mod::NONE)
+    }
+
+    #[test]
+    fn mouse_follows_graphemes_and_masked_input() {
+        let mut e = Editor::from("A中文😺");
+        assert_eq!(e.display(10, true), ("••••".to_owned(), 4));
+        e.move_to(10, 4, false);
+        e.insert("!");
+        assert_eq!(e.text, "A中!文😺");
+        e.move_to(10, 2, true);
+        e.insert("?");
+        assert_eq!(e.take(), "A中?!文😺");
     }
 
     #[test]

@@ -1,5 +1,10 @@
 //! Serialize all uses of the device, including background synchronization.
-use crate::{clean, status};
+use super::files::{self, Upload};
+use crate::{
+    clean,
+    i18n::{error, tr, trf},
+    status,
+};
 use anyhow::{Context, Result, bail, ensure};
 use chat_client::Client;
 use chat_protocol::{
@@ -26,11 +31,99 @@ pub struct Card {
     pub detail: String,
 }
 
+pub struct Timestamp {
+    pub day: String,
+    pub short: String,
+    pub full: String,
+}
+
+impl Timestamp {
+    fn local(seconds: u64) -> Self {
+        if let Some(utc) = i64::try_from(seconds)
+            .ok()
+            .and_then(|n| OffsetDateTime::from_unix_timestamp(n).ok())
+        {
+            let offset = time::UtcOffset::local_offset_at(utc).unwrap_or(time::UtcOffset::UTC);
+            let t = utc.checked_to_offset(offset).unwrap_or(utc);
+            return Self::from_time(t);
+        }
+        let unknown = tr("Unknown date", "日期未知");
+        Self {
+            day: unknown.into(),
+            short: "--:--".into(),
+            full: unknown.into(),
+        }
+    }
+
+    pub fn from_time(t: OffsetDateTime) -> Self {
+        let day = t.date().to_string();
+        let short = format!("{:02}:{:02}", t.hour(), t.minute());
+        let zone = t.offset().to_string();
+        let zone = zone.strip_suffix(":00").unwrap_or(&zone);
+        let full = format!("{day} {short}:{:02} UTC{zone}", t.second());
+        Self { day, short, full }
+    }
+}
+
 pub struct Message {
+    pub position: u64,
+    pub sender: Id,
     pub heading: String,
+    pub when: Timestamp,
     pub text: String,
+    pub file_size: Option<u64>,
+    pub preview: Option<chat_protocol::attachment::Preview>,
     pub mine: bool,
     pub breaks: Vec<u32>,
+}
+
+impl Message {
+    pub fn caption(name: &str, kind: &str, size: u64, position: u64) -> String {
+        let display = if size < 1024 {
+            format!("{size} {}", tr("bytes", "字节"))
+        } else {
+            let (unit, scale) = if size >= 1 << 30 {
+                ("GiB", 1 << 30)
+            } else if size >= 1 << 20 {
+                ("MiB", 1 << 20)
+            } else {
+                ("KiB", 1 << 10)
+            };
+            format!("{:.1} {unit}", size as f64 / f64::from(scale))
+        };
+        format!("{name}  ·  {kind}  ·  {display}  ·  #{position}")
+    }
+
+    fn capture(client: &Client, row: chat_client::Line) -> Result<Self> {
+        let (text, file, preview) = if let Some(a) = row.content.attachment()? {
+            let kind = if let Some(p) = &a.preview {
+                format!(
+                    "{} {} {}×{}",
+                    tr("Image", "图片"),
+                    p.format,
+                    p.width,
+                    p.height
+                )
+            } else {
+                tr("File", "文件").into()
+            };
+            let text = Self::caption(&a.name, &kind, a.file.size, row.position);
+            (text, Some(a.file.size), a.preview)
+        } else {
+            (clean(&row.content.display()?), None, None)
+        };
+        Ok(Self {
+            position: row.position,
+            sender: row.user,
+            heading: client.handle(row.user),
+            when: Timestamp::local(row.sent),
+            text,
+            file_size: file,
+            preview,
+            mine: row.user == client.user(),
+            breaks: Vec::new(),
+        })
+    }
 }
 
 pub struct View {
@@ -59,17 +152,7 @@ impl View {
                 total = c.history_len(id);
                 focus.skip = focus.skip.min(total.saturating_sub(1));
                 for row in c.history(id, focus.skip, PAGE)? {
-                    let clock = i64::try_from(row.sent)
-                        .ok()
-                        .and_then(|n| OffsetDateTime::from_unix_timestamp(n).ok())
-                        .map(|t| format!("{} {:02}:{:02} UTC", t.date(), t.hour(), t.minute()))
-                        .unwrap_or_else(|| "Unknown time".to_owned());
-                    messages.push(Message {
-                        heading: format!("{}   {clock}", c.handle(row.user)),
-                        text: clean(&row.content.display()?),
-                        mine: row.user == c.user(),
-                        breaks: Vec::new(),
-                    });
+                    messages.push(Message::capture(c, row)?);
                 }
                 if focus.skip == 0 && c.unread(id) > 0 {
                     c.mark_read(id)?;
@@ -90,15 +173,20 @@ impl View {
                             "@{} · {}",
                             person.name(),
                             if person.verified {
-                                "verified"
+                                tr("verified", "已核验")
                             } else {
-                                "unverified"
+                                tr("unverified", "未核验")
                             }
                         )
                     })
-                    .unwrap_or_else(|| "private".into())
+                    .unwrap_or_else(|| tr("private", "私聊").into())
             } else {
-                format!("{} members · owner {}", r.members.len(), c.handle(r.owner))
+                trf!(
+                    "{} members · owner {}",
+                    "{} 名成员 · 群主 {}",
+                    r.members.len(),
+                    c.handle(r.owner)
+                )
             };
             cards.push(Card {
                 id,
@@ -124,6 +212,7 @@ pub enum Task {
     Read,
     Sync,
     Input(String),
+    Upload(Upload),
 }
 
 pub struct Job {
@@ -139,38 +228,8 @@ pub struct Panel {
 impl Panel {
     pub fn help() -> Self {
         Self {
-            title: "Keyboard & commands".into(),
-            lines: vec![
-                "Enter           Send message or run command",
-                "Alt+Enter       New line     Ctrl+U   Clear draft",
-                "Tab / Shift+Tab Switch rooms (or use ↓ / ↑)",
-                "PgUp / PgDn     Scroll history and panels",
-                "F1 / Esc        Help / close     Ctrl+C   Quit",
-                "",
-                "/dm USER        Open a private conversation",
-                "/group NAME     Create a group",
-                "/accept         Accept a request or invitation",
-                "/block          Block a private conversation",
-                "/decline        Decline a group invitation",
-                "/members        Show members and invitations",
-                "/invite USER    Invite to this group",
-                "/remove USER    Remove a member or invitation",
-                "/transfer USER  Transfer ownership",
-                "/rename NAME    Rename this group",
-                "/leave          Leave this group",
-                "/dissolve       Close this group for everyone",
-                "",
-                "/profile NAME   Change your public display name",
-                "/lookup USER    Inspect an account fingerprint",
-                "/verify USER FINGERPRINT   Compare and mark verified",
-                "/me             Show your own fingerprint",
-                "/sync           Retry pending sends and fetch history",
-                "//text          Send a literal leading slash",
-                "/quit           Close this device session",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+            title: tr("Keyboard & commands", "键盘与命令").into(),
+            lines: super::commands::help(),
         }
     }
 }
@@ -193,39 +252,47 @@ fn identity(c: &Client, id: Id) -> Result<Panel> {
     let mut lines = vec![
         format!("{}  @{}", person.display(), person.name()),
         if id == c.user() {
-            "Your account"
+            tr("Your account", "你的账号")
         } else if person.verified {
-            "Verified on this device"
+            tr("Verified on this device", "本设备已核验")
         } else {
-            "Unverified on this device"
+            tr("Unverified on this device", "本设备尚未核验")
         }
         .into(),
         String::new(),
-        "Account fingerprint".into(),
+        tr("Account fingerprint", "账号指纹").into(),
         person.fingerprint(),
         String::new(),
-        "Compare the full fingerprint over an independent channel.".into(),
+        tr(
+            "Compare the full fingerprint over an independent channel.",
+            "请通过独立渠道核对完整指纹。",
+        )
+        .into(),
     ];
     if id != c.user() {
-        lines.push(format!("Then run /verify {} FINGERPRINT", person.name()));
+        lines.push(trf!(
+            "Then run /verify {} FINGERPRINT",
+            "确认后运行 /verify {} FINGERPRINT",
+            person.name()
+        ));
     }
     Ok(Panel {
-        title: "Identity".into(),
+        title: tr("Identity", "身份信息").into(),
         lines,
     })
 }
 
 fn members(c: &Client, room: Id) -> Result<Panel> {
     let r = c.room(room)?;
-    let mut lines = vec![format!("Room {room}"), String::new()];
+    let mut lines = vec![trf!("Room {room}", "房间 {room}"), String::new()];
     for &user in r.members.keys().chain(r.invitations.keys()) {
         let person = c.contact(user)?;
         let role = if r.invitations.contains_key(&user) {
-            "invited"
+            tr("invited", "受邀者")
         } else if !matches!(r.kind, RoomType::Direct) && r.owner == user {
-            "owner"
+            tr("owner", "群主")
         } else {
-            "member"
+            tr("member", "成员")
         };
         lines.push(format!(
             "{role:<8} {}  {}  {}",
@@ -235,7 +302,7 @@ fn members(c: &Client, room: Id) -> Result<Panel> {
         ));
     }
     Ok(Panel {
-        title: "Room members".into(),
+        title: tr("Room members", "房间成员").into(),
         lines,
     })
 }
@@ -249,7 +316,11 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
             .await?;
         focus.skip = 0;
         if let Err(e) = c.sync().await {
-            result.notice = Some(format!("Message sent. Sync failed ({e})"));
+            result.notice = Some(trf!(
+                "Message sent. Sync failed ({})",
+                "消息已发送，同步失败（{}）",
+                error(&e)
+            ));
         }
         return Ok(result);
     }
@@ -260,7 +331,19 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
     match op {
         "/sync" => {
             c.sync().await?;
-            result.notice = Some("Up to date".into());
+            result.notice = Some(tr("Up to date", "已同步").into());
+        }
+        "/save" => {
+            let usage = tr("Use /save N PATH", "请使用 /save N PATH");
+            let (pos, dest) = arg.split_once(' ').context(usage)?;
+            let pos = pos.parse::<u64>().context(usage)?;
+            let dest = files::destination(dest)?;
+            let n = c.download(room()?, pos, &dest).await?;
+            result.notice = Some(trf!(
+                "Saved {n} bytes to {}",
+                "已保存 {n} 字节至 {}",
+                dest.display()
+            ));
         }
         "/me" => result.panel = Some(identity(c, c.user())?),
         "/lookup" => {
@@ -272,11 +355,11 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
                 .split_once(' ')
                 .context("use /verify USER FINGERPRINT")?;
             c.verify(user, print.trim()).await?;
-            result.notice = Some(format!("Verified @{user}"));
+            result.notice = Some(trf!("Verified @{user}", "已核验 @{user}"));
         }
         "/profile" => {
             c.set_display(arg.into()).await?;
-            result.notice = Some("Display name updated".into());
+            result.notice = Some(tr("Display name updated", "显示名称已更新").into());
         }
         "/dm" => {
             *focus = Focus {
@@ -296,7 +379,7 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
         }
         "/invite" => {
             c.invite(room()?, name).await?;
-            result.notice = Some(format!("Invited @{name}"));
+            result.notice = Some(trf!("Invited @{name}", "已邀请 @{name}"));
         }
         _ => {
             let action = match (op, arg) {
@@ -312,11 +395,41 @@ async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome
             };
             c.action(Some(room()?), action).await?;
             if let Err(e) = c.sync().await {
-                result.notice = Some(format!("Room updated. Sync failed ({e})"));
+                result.notice = Some(trf!(
+                    "Room updated. Sync failed ({})",
+                    "房间已更新，同步失败（{}）",
+                    error(&e)
+                ));
             }
         }
     }
     Ok(result)
+}
+
+async fn upload(c: &mut Client, focus: &mut Focus, upload: &Upload) -> Result<Outcome> {
+    let room = focus.room.context("choose an active room")?;
+    for path in &upload.paths {
+        c.send_file(room, path, upload.kind)
+            .await
+            .with_context(|| trf!("Could not send {}", "无法发送 {}", path.display()))?;
+    }
+    focus.skip = 0;
+    let notice = match c.sync().await {
+        Ok(_) => trf!(
+            "Sent {} attachment(s)",
+            "已发送 {} 个附件",
+            upload.paths.len()
+        ),
+        Err(e) => trf!(
+            "Message sent. Sync failed ({})",
+            "消息已发送，同步失败（{}）",
+            error(&e)
+        ),
+    };
+    Ok(Outcome {
+        notice: Some(notice),
+        panel: None,
+    })
 }
 
 pub async fn work(mut client: Client, mut jobs: mpsc::Receiver<Job>, replies: mpsc::Sender<Reply>) {
@@ -326,6 +439,7 @@ pub async fn work(mut client: Client, mut jobs: mpsc::Receiver<Job>, replies: mp
         let result = match &job.task {
             Task::Sync => client.sync().await.map(|_| Outcome::default()),
             Task::Read => Ok(Outcome::default()),
+            Task::Upload(file) => upload(&mut client, &mut job.focus, file).await,
             Task::Input(text) => submit(&mut client, &mut job.focus, text).await,
         };
         let retry = match job.task {

@@ -47,32 +47,64 @@ fn example() -> Ui {
             },
             Card {
                 id: Id::new(),
-                title: "Jo @jo".into(),
+                title: "Mira @mira".into(),
                 state: "request",
                 direct: true,
                 unread: 0,
                 detail: "unverified".into(),
             },
+            Card {
+                id: Id::new(),
+                title: "Field notes".into(),
+                state: "active",
+                direct: false,
+                unread: 0,
+                detail: "8 members · owner @ren".into(),
+            },
+            Card {
+                id: Id::new(),
+                title: "Jo @jo".into(),
+                state: "active",
+                direct: true,
+                unread: 0,
+                detail: "verified".into(),
+            },
         ],
-        messages: [
-            ("ren", "19:03", "Found three window seats in carriage 8."),
-            ("maya", "19:04", "Nice. Which platform?"),
-            ("jo", "19:05", "Platform 4, at the far end of the station."),
-            (
-                "ren",
-                "19:06",
-                "I'll wait under the clock. Look for a yellow scarf.",
-            ),
-        ]
-        .into_iter()
-        .map(|(who, time, text)| Message {
-            heading: format!("@{who}   2026-12-24 {time} UTC"),
-            text: text.into(),
-            mine: who == "maya",
-            breaks: vec![],
-        })
-        .collect(),
-        total: 4,
+        messages: {
+            let (ren, maya, jo) = (Id::new(), Id::new(), Id::new());
+            [
+                (ren, "ren", "19:03", "Found three window seats in coach 8."),
+                (ren, "ren", "19:04", "We're all on the same side."),
+                (maya, "maya", "19:05", "Perfect. Which platform?"),
+                (jo, "jo", "19:06", "Platform 4, past the bakery."),
+                (jo, "jo", "19:06", "station-map.pdf"),
+                (ren, "ren", "19:07", "I'll wait under the big clock."),
+                (ren, "ren", "19:09", "Look for a yellow scarf."),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(n, (sender, who, time, text))| Message {
+                heading: format!("@{who}"),
+                position: 101 + n as u64,
+                sender,
+                when: super::session::Timestamp {
+                    day: "2026-12-24".into(),
+                    short: time.into(),
+                    full: format!("2026-12-24 {time}:00 UTC+00:00"),
+                },
+                file_size: (n == 4).then_some(84231),
+                preview: None,
+                text: if n == 4 {
+                    Message::caption(text, "File", 84231, 105)
+                } else {
+                    text.into()
+                },
+                mine: sender == maya,
+                breaks: vec![],
+            })
+            .collect()
+        },
+        total: 7,
     });
     ui.socket = Connection::Online;
     ui.editor.insert("On my way. Anyone want tea?");
@@ -87,61 +119,147 @@ fn rgb(color: Color) -> String {
     }
 }
 
+// TrueType coordinates are shared verbatim by each instance of the same
+// glyph. The only transformation is one uniform scale and a Y-axis flip.
+#[derive(Default)]
+struct PathData(String);
+impl ttf_parser::OutlineBuilder for PathData {
+    fn move_to(&mut self, x: f32, y: f32) {
+        write!(self.0, "M{x} {y}").unwrap();
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        write!(self.0, "L{x} {y}").unwrap();
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        write!(self.0, "Q{x1} {y1} {x} {y}").unwrap();
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        write!(self.0, "C{x1} {y1} {x2} {y2} {x} {y}").unwrap();
+    }
+    fn close(&mut self) {
+        self.0.push('Z');
+    }
+}
+
+fn glyph(svg: &mut String, id: &str, ch: char, font: &ttf_parser::Face<'_>) -> anyhow::Result<()> {
+    // Join box-drawing cells edge to edge even at fractional browser zoom.
+    let rule = match ch {
+        '─' => Some("M0 10H10"),
+        '│' => Some("M5 0V20"),
+        '╭' => Some("M5 20V15Q5 10 10 10"),
+        '╮' => Some("M0 10Q5 10 5 15V20"),
+        '╰' => Some("M5 0V5Q5 10 10 10"),
+        '╯' => Some("M0 10Q5 10 5 5V0"),
+        _ => None,
+    };
+    if let Some(d) = rule {
+        writeln!(
+            svg,
+            r#"<path id="{id}" d="{d}" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square"/>"#
+        )?;
+        return Ok(());
+    }
+    let g = font
+        .glyph_index(ch)
+        .unwrap_or_else(|| panic!("missing preview glyph {ch}"));
+    let advance = font
+        .glyph_hor_advance(font.glyph_index('M').unwrap())
+        .unwrap();
+    assert_eq!(font.glyph_hor_advance(g), Some(advance));
+    let scale = 10.0 / f64::from(advance);
+    let mut path = PathData::default();
+    font.outline_glyph(g, &mut path)
+        .expect("glyph with an outline");
+    writeln!(
+        svg,
+        r#"<path id="{id}" d="{}" transform="translate(0 16) scale({scale:.10} -{scale:.10})"/>"#,
+        path.0
+    )?;
+    Ok(())
+}
+
 #[test]
 fn terminal_preview() -> anyhow::Result<()> {
     let (w, h) = (96, 22);
     let mut terminal = Terminal::new(TestBackend::new(w, h))?;
     let mut ui = example();
     terminal.draw(|f| render::draw(f, &mut ui))?;
+    let cursor = terminal.get_cursor_position()?;
     let buf = terminal.backend().buffer();
+    let regular = ttf_parser::Face::parse(dejavu::sans_mono::regular(), 0).unwrap();
+    let bold = ttf_parser::Face::parse(dejavu::sans_mono::bold(), 0).unwrap();
+    let mut defined = std::collections::BTreeSet::new();
     let mut svg = String::from(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 502" role="img" aria-labelledby="title" color="#e2ebf5">
-<title id="title">chat terminal showing an encrypted group conversation and a private request</title>
-<rect width="1000" height="502" rx="18" fill="#0f1623"/>
-<g font-family="DejaVu Sans Mono, SFMono-Regular, Consolas, monospace" font-size="16.6" xml:space="preserve">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 480" width="1000" height="480" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="title description">
+<title id="title">chat · Night train</title>
+<desc id="description">A 96 by 22 cell capture of the terminal client. Three friends discuss their train in an encrypted group. Each message has a time, and the station map is attached.</desc>
+"##,
+    );
+    let license = include_str!("../../../../docs/assets/DejaVu-LICENSE.txt");
+    writeln!(
+        svg,
+        "<metadata><![CDATA[DejaVu Sans Mono 2.37\n{license}]]></metadata>\n<defs>"
+    )?;
+    let mut body = String::from(
+        r##"<rect width="1000" height="480" rx="16" fill="#0f1623"/>
 "##,
     );
     for row in 0..h {
-        let top = 20 + row * 21;
+        let y = 20 + row * 20;
         let mut start = 0;
         while start < w {
             let cell = &buf[(start, row)];
-            let mut end = start;
-            let mut text = String::new();
+            let mut end = start + 1;
             while end < w && buf[(end, row)].style() == cell.style() {
-                text.push_str(buf[(end, row)].symbol());
                 end += 1;
             }
             let x = 20 + start * 10;
             let width = (end - start) * 10;
             if !matches!(cell.bg, Color::Rgb(15, 22, 35) | Color::Reset) {
                 writeln!(
-                    svg,
-                    r#"<rect x="{x}" y="{top}" width="{width}" height="21" fill="{}"/>"#,
+                    body,
+                    r#"<rect x="{x}" y="{y}" width="{width}" height="20" fill="{}"/>"#,
                     rgb(cell.bg)
                 )?;
             }
-            if !text.trim().is_empty() {
-                let text = text
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                let bold = if cell.modifier.contains(Modifier::BOLD) {
-                    r#" font-weight="bold""#
-                } else {
-                    ""
-                };
-                writeln!(
-                    svg,
-                    r#"<text x="{x}" y="{}" fill="{}"{bold} textLength="{width}" lengthAdjust="spacingAndGlyphs">{text}</text>"#,
-                    top + 16,
-                    rgb(cell.fg)
-                )?;
+            let mut group = false;
+            for col in start..end {
+                let symbol = buf[(col, row)].symbol();
+                if symbol.trim().is_empty() {
+                    continue;
+                }
+                assert_eq!(symbol.chars().count(), 1);
+                let ch = symbol.chars().next().unwrap();
+                let heavy = cell.modifier.contains(Modifier::BOLD);
+                let id = format!("{}{:x}", if heavy { 'b' } else { 'r' }, ch as u32);
+                if defined.insert(id.clone()) {
+                    glyph(&mut svg, &id, ch, if heavy { &bold } else { &regular })?;
+                }
+                if !group {
+                    let fg = rgb(cell.fg);
+                    write!(
+                        body,
+                        r#"<g transform="translate(0 {y})" fill="{fg}" color="{fg}">"#
+                    )?;
+                    group = true;
+                }
+                write!(body, r##"<use xlink:href="#{id}" x="{}"/>"##, 20 + col * 10)?;
+            }
+            if group {
+                body.push_str("</g>\n");
             }
             start = end;
         }
     }
-    svg.push_str("</g>\n</svg>\n");
+    svg.push_str("</defs>\n");
+    svg.push_str(&body);
+    writeln!(
+        svg,
+        r##"<rect x="{}" y="{}" width="2" height="18" fill="#67eccf"/>"##,
+        20 + cursor.x * 10,
+        21 + cursor.y * 20
+    )?;
+    svg.push_str("</svg>\n");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/assets/terminal.svg");
     if std::env::var_os("UPDATE_TERMINAL_PREVIEW").is_some() {
         std::fs::create_dir_all(path.parent().unwrap())?;

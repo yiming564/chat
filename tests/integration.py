@@ -56,6 +56,7 @@ def services(work, native=False):
 @contextlib.contextmanager
 def storage(work, native):
     env = {k:v for k,v in os.environ.items() if not k.startswith("CHAT_")}
+    env.update(LC_ALL="C.UTF-8")
     dbpass = secrets.token_hex(24)
     kvpass = secrets.token_hex(24)
     dbport, kvport = port(), port()
@@ -173,6 +174,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
     parser.add_argument("--image", help="Run the relay from this Docker image")
+    parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
     parser.add_argument("--server-only", action="store_true")
     parser.add_argument("--tls", action="store_true", help="Also run a local hybrid TLS reverse proxy")
@@ -228,6 +230,10 @@ def main():
                 assert sql(env,"SELECT count(*) FROM messages") == "2"
                 print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
                 return
+            from terminal import onboarding, interactions
+            if args.onboarding:
+                onboarding(work, env, args.bin_dir / "chat", url)
+                return
             from attachments import attachment_checks, large_transfer
             if args.large:
                 large_transfer(work, env, args.bin_dir / "chat")
@@ -242,6 +248,8 @@ def main():
             if not args.server_only:
                 from scenarios import exercise
                 exercise(work, env, server, args.bin_dir / "chat", url, restart, args.terminal_only)
+                onboarding(work, env, args.bin_dir / "chat", url)
+                interactions(work, env, args.bin_dir / "chat", url)
                 if not args.terminal_only:
                     attachment_checks(work, env, args.bin_dir / "chat", url)
             if args.tls or args.nginx_image:

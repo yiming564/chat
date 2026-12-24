@@ -10,11 +10,18 @@
 - Configurable open or invite-only email registration. Administrators issue short invitations with `chatd invite`.
 - Independent per-server, per-username profiles with `chat accounts`, `chat login` and `--account`.
 - End-to-end encrypted file and image messages, resumable 2 MiB uploads and verified downloads. The default attachment limit is 1 GiB.
+- In-terminal email registration, login and account selection. The CLI and TUI follow the terminal locale with English and Simplified Chinese translations.
+- Slash command completion, mouse navigation, confirmed file drops and inline previews via Sixel, Kitty, iTerm2 or Unicode blocks.
 
 ### Changed
 
 - **Breaking** — Update both server and client. Email verification replaces username reservations and activation codes. A password login adds a root-signed device without approval. Pairing commands are removed.
 - **Local storage** — Old single-profile directories are left untouched and are no longer read. Sign in to restore server history. Queued messages and contact verification labels remain on the original device.
+- Group consecutive messages from the same sender. Each message has its own local time. Select one for the full timestamp and offset.
+
+### Fixed
+
+- Regenerated the README cover from the terminal grid with uniformly scaled glyph outlines. Browser fonts cannot stretch the screenshot.
 
 ## 0.1.0 - 2026-12-24
 

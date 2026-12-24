@@ -1,5 +1,8 @@
 //! One executable for interactive and scripted use.
+mod i18n;
 mod tui;
+
+use i18n::{tr, trf};
 
 use anyhow::{Context, Result, ensure};
 use chat_client::{Client, FileKind, Setup, Transport, profile_path, profiles, select_profile};
@@ -20,23 +23,23 @@ use zeroize::Zeroizing;
 #[command(
     name = "chat",
     version,
-    about = "Encrypted terminal messenger. Without a command, open the TUI.",
-    after_help = "First use: chat --server https://chat.example.org register\nEach device needs its own directory. This experimental protocol has not been audited."
+    about = tr("Encrypted terminal messenger. Without a command, open the TUI.", "端到端加密终端聊天客户端。省略子命令即可打开交互界面。"),
+    after_help = tr("Get started with chat --server https://chat.example.org\nSet CHAT_LANG to en or zh-CN to override the terminal locale.\nThis experimental protocol has not been audited.", "运行 chat --server https://chat.example.org 开始使用。\n默认跟随终端语言，可设置 CHAT_LANG 为 en 或 zh-CN。\n实验性协议，尚未经过安全审计。")
 )]
 struct Options {
-    /// Account storage root (defaults to $XDG_DATA_HOME/chat).
+    #[arg(help = tr("Account storage root (defaults to $XDG_DATA_HOME/chat).", "账号存储根目录，默认使用 $XDG_DATA_HOME/chat。"))]
     #[arg(long, global = true, env = "CHAT_DIR")]
     dir: Option<PathBuf>,
-    /// Server origin. New profiles default to http://127.0.0.1:7878.
+    #[arg(help = tr("Server origin. New profiles default to http://127.0.0.1:7878.", "服务器地址，新账号默认使用 http://127.0.0.1:7878。"))]
     #[arg(long, global = true, env = "CHAT_SERVER")]
     server: Option<String>,
-    /// Select a local account by exact username.
+    #[arg(help = tr("Select a local account by exact username.", "按区分大小写的用户名选择本地账号。"))]
     #[arg(long, global = true, env = "CHAT_ACCOUNT")]
     account: Option<String>,
-    /// Explicit PEM trust anchors for both HTTPS and WSS.
+    #[arg(help = tr("Explicit PEM trust anchors for both HTTPS and WSS.", "用于 HTTPS 和 WSS 的 PEM 信任证书。"))]
     #[arg(long, global = true, env = "CHAT_CA")]
     ca: Option<PathBuf>,
-    /// Read the account password from a protected file instead of prompting.
+    #[arg(help = tr("Read the account password from a protected file instead of prompting.", "从受保护的文件读取账号密码。"))]
     #[arg(
         long,
         global = true,
@@ -57,13 +60,13 @@ struct NewDevice {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Register after receiving a verification code by email.
+    #[command(about = tr("Register after receiving a verification code by email.", "通过邮箱验证码完成注册。"))]
     Register {
         #[arg(long)]
         email: Option<String>,
         #[arg(long)]
         invite_file: Option<PathBuf>,
-        /// For scripts. Read one line containing the OTP after the email is sent.
+        #[arg(help = tr("For scripts. Read one line containing the OTP after the email is sent.", "供脚本使用，邮件发送后从标准输入读取一行验证码。"))]
         #[arg(long)]
         otp_stdin: bool,
         #[arg(long)]
@@ -73,88 +76,88 @@ enum Command {
         #[arg(long, default_value = "Terminal")]
         device_name: String,
     },
-    /// Sign in with username and password. Keep other devices active.
+    #[command(about = tr("Sign in with username and password. Keep other devices active.", "使用用户名和密码登录，其他设备保持登录。"))]
     Login(NewDevice),
-    /// Replace every active device and restore history in a fresh profile.
+    #[command(about = tr("Replace every active device and restore history in a fresh profile.", "在新目录中替换全部设备并恢复历史消息。"))]
     Recover(NewDevice),
-    /// List locally enrolled accounts without unlocking them.
+    #[command(about = tr("List locally enrolled accounts without unlocking them.", "列出本地账号，无需解锁。"))]
     Accounts,
-    /// Revoke another device and rotate its archive access.
+    #[command(about = tr("Revoke another device and rotate its archive access.", "撤销其他设备并轮换归档密钥。"))]
     Revoke { device: Id },
-    /// List active account devices.
+    #[command(about = tr("List active account devices.", "列出当前账号的活跃设备。"))]
     Devices,
-    /// Rewrap the master key after proving knowledge of the current password.
+    #[command(about = tr("Rewrap the master key after proving knowledge of the current password.", "验证旧密码后，用新密码重新包装主密钥。"))]
     Password {
         #[arg(long)]
         new_password_file: Option<PathBuf>,
     },
-    /// Change the public display name.
+    #[command(about = tr("Change the public display name.", "更改公开的显示名称。"))]
     Profile { display_name: String },
-    /// Show the active identity and fingerprint.
+    #[command(about = tr("Show the active identity and fingerprint.", "显示当前身份和指纹。"))]
     Whoami,
-    /// Look up an exact username and pin its fingerprint.
+    #[command(about = tr("Look up an exact username and pin its fingerprint.", "精确查找用户名并固定指纹。"))]
     Lookup { username: String },
-    /// Compare a fingerprint obtained through an independent channel.
+    #[command(about = tr("Compare a fingerprint obtained through an independent channel.", "比对通过独立渠道获取的指纹。"))]
     Verify {
         username: String,
         #[arg(allow_hyphen_values = true)]
         fingerprint: String,
     },
-    /// Retry any pending envelope and pull new messages.
+    #[command(about = tr("Retry any pending envelope and pull new messages.", "重试待发消息并拉取新消息。"))]
     Sync,
-    /// List rooms and requests.
+    #[command(about = tr("List rooms and requests.", "列出房间、私聊请求和群邀请。"))]
     Rooms,
-    /// Inspect a room roster.
+    #[command(about = tr("Inspect a room roster.", "查看房间成员。"))]
     Members { room: Id },
-    /// Open a private room and optionally send its first text.
+    #[command(about = tr("Open a private room and optionally send its first text.", "发起私聊，可同时发送第一条文本消息。"))]
     Dm {
         username: String,
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
     },
-    /// Create a group. Invite members separately.
+    #[command(about = tr("Create a group. Invite members separately.", "创建群组，成员需另行邀请。"))]
     Group { name: String },
-    /// Invite an account to a group you own.
+    #[command(about = tr("Invite an account to a group you own.", "邀请用户加入自己管理的群组。"))]
     Invite { room: Id, username: String },
-    /// Accept a private request or group invitation.
+    #[command(about = tr("Accept a private request or group invitation.", "接受私聊请求或群邀请。"))]
     Accept { room: Id },
-    /// Block a private conversation.
+    #[command(about = tr("Block a private conversation.", "屏蔽私聊。"))]
     Block { room: Id },
-    /// Decline a group invitation.
+    #[command(about = tr("Decline a group invitation.", "拒绝群邀请。"))]
     Decline { room: Id },
-    /// Leave a group.
+    #[command(about = tr("Leave a group.", "退出群组。"))]
     Leave { room: Id },
-    /// Remove a group member or cancel an invitation.
+    #[command(about = tr("Remove a group member or cancel an invitation.", "移除群成员或撤回邀请。"))]
     Remove { room: Id, username: String },
-    /// Transfer ownership to a group member.
+    #[command(about = tr("Transfer ownership to a group member.", "将群主身份转让给另一位成员。"))]
     Transfer { room: Id, username: String },
-    /// Rename a group.
+    #[command(about = tr("Rename a group.", "修改群名。"))]
     Rename { room: Id, name: String },
-    /// Close the group for everyone.
+    #[command(about = tr("Close the group for everyone.", "解散群组。"))]
     Dissolve { room: Id },
-    /// Send text. With no text argument, read up to 1 MiB from stdin.
+    #[command(about = tr("Send text. With no text argument, read up to 1 MiB from stdin.", "发送文本。若省略文本参数，则从标准输入读取最多 1 MiB。"))]
     Send {
         room: Id,
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
     },
-    /// Upload a file. Images are detected from decoded bytes by default.
+    #[command(about = tr("Upload a file. Images are detected from decoded bytes by default.", "上传文件，默认根据内容解码识别图片。"))]
     SendFile {
         room: Id,
         path: PathBuf,
-        /// Suppress inline previews, including for recognized images.
+        #[arg(help = tr("Suppress inline previews, including for recognized images.", "按普通文件发送，关闭图片预览。"))]
         #[arg(long)]
         as_file: bool,
     },
-    /// Upload a verified image with an encrypted thumbnail.
+    #[command(about = tr("Upload a verified image with an encrypted thumbnail.", "上传可解码的图片及其加密缩略图。"))]
     SendImage { room: Id, path: PathBuf },
-    /// Save a file or image from a history position. Never overwrite an existing path.
+    #[command(about = tr("Save a file or image from a history position. Never overwrite an existing path.", "按历史消息编号保存文件或图片，禁止覆盖已有文件。"))]
     Download {
         room: Id,
         position: u64,
         destination: PathBuf,
     },
-    /// Print authenticated messages, newest page first, in delivery order.
+    #[command(about = tr("Print authenticated messages, newest page first, in delivery order.", "按投递顺序显示通过验证的消息，从最新一页开始。"))]
     History {
         room: Id,
         #[arg(long, default_value_t = 50)]
@@ -164,7 +167,7 @@ enum Command {
         #[arg(long)]
         offline: bool,
     },
-    /// Launch the interactive client.
+    #[command(about = tr("Launch the interactive client.", "打开交互式终端客户端。"))]
     Tui,
 }
 
@@ -188,7 +191,10 @@ fn secret(path: Option<&Path>, prompt: &str, confirm: bool) -> Result<Zeroizing<
     } else {
         let raw = Zeroizing::new(rpassword::prompt_password(prompt)?);
         if confirm {
-            let repeat = Zeroizing::new(rpassword::prompt_password("Confirm password: ")?);
+            let repeat = Zeroizing::new(rpassword::prompt_password(tr(
+                "Confirm password: ",
+                "确认密码：",
+            ))?);
             ensure!(repeat == raw, "passwords do not match");
         }
         raw
@@ -246,8 +252,34 @@ fn prompt(label: &str) -> Result<String> {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let mut opts = Options::parse();
+async fn main() -> std::process::ExitCode {
+    let opts = match Options::try_parse() {
+        Ok(opts) => opts,
+        Err(err) if i18n::zh() => {
+            let message = i18n::clap_message(&err.to_string());
+            if err.use_stderr() {
+                eprint!("{message}");
+            } else {
+                print!("{message}");
+            }
+            return std::process::ExitCode::from(err.exit_code() as u8);
+        }
+        Err(err) => err.exit(),
+    };
+    match start(opts).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            if i18n::zh() {
+                eprintln!("错误：{}", clean(&i18n::error(&err)));
+            } else {
+                eprintln!("Error: {}", clean(&format!("{err:#}")));
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn start(mut opts: Options) -> Result<()> {
     let root = opts.dir.take().map_or_else(default_dir, Ok)?;
     let command = opts.command.take().unwrap_or(Command::Tui);
     let server = opts.server.as_deref().unwrap_or(LOCAL_SERVER);
@@ -255,6 +287,16 @@ async fn main() -> Result<()> {
     let pw_file = opts.password_file.as_deref();
     let reset = matches!(command, Command::Recover(_));
     match command {
+        Command::Tui => {
+            return tui::run(
+                &root,
+                opts.server.as_deref(),
+                opts.account.as_deref(),
+                ca,
+                pw_file,
+            )
+            .await;
+        }
         Command::Accounts => {
             for p in profiles(&root)? {
                 println!("@{}\t{}", p.username, p.server);
@@ -275,30 +317,37 @@ async fn main() -> Result<()> {
                 settings.mail_ready,
                 "email registration is not configured on this server"
             );
-            let address = email.map_or_else(|| prompt("Email"), Ok)?;
+            let address = email.map_or_else(|| prompt(tr("Email", "邮箱")), Ok)?;
             let invitation = if let Some(path) = invite_file {
                 secret(Some(&path), "", false)?
             } else if settings.open_registration {
                 Zeroizing::new(String::new())
             } else {
                 ensure!(!otp_stdin, "this server requires --invite-file");
-                secret(None, "Invitation: ", false)?
+                secret(None, tr("Invitation: ", "邀请码："), false)?
             };
             let token = transport.request_otp(&address, &invitation).await?;
             let otp = if otp_stdin {
-                Zeroizing::new(prompt("Verification code")?)
+                Zeroizing::new(prompt(tr("Verification code", "验证码"))?)
             } else {
-                secret(None, "Verification code: ", false)?
+                secret(None, tr("Verification code: ", "验证码："), false)?
             };
             let ticket = transport.verify_otp(token, &otp).await?;
-            let name = username.map_or_else(|| prompt("Username"), Ok)?;
+            let name = username.map_or_else(|| prompt(tr("Username", "用户名")), Ok)?;
             let directory = profile_path(&root, server, &name)?;
             let display = match display_name {
                 Some(name) => name,
                 None if otp_stdin => name.clone(),
-                None => prompt("Display name (blank for username)")?,
+                None => prompt(tr(
+                    "Display name (blank for username)",
+                    "显示名称（留空以使用用户名）",
+                ))?,
             };
-            let password = secret(pw_file, "New account password: ", true)?;
+            let password = secret(
+                pw_file,
+                tr("New account password: ", "新的账号密码："),
+                true,
+            )?;
             let mut c = Setup {
                 directory: &directory,
                 transport,
@@ -310,13 +359,21 @@ async fn main() -> Result<()> {
             .await?;
             drop(password);
             c.sync().await?;
-            println!("Registered @{} on {}", c.username(), c.device());
+            println!(
+                "{}",
+                trf!(
+                    "Registered @{} on {}",
+                    "已注册 @{}，设备 {}",
+                    c.username(),
+                    c.device()
+                )
+            );
             return Ok(());
         }
         Command::Login(device) | Command::Recover(device) => {
             let name = &device.username;
             let directory = profile_path(&root, server, name)?;
-            let password = secret(pw_file, "Account password: ", false)?;
+            let password = secret(pw_file, tr("Account password: ", "账号密码："), false)?;
             let mut client = if !reset && directory.join("device.vault").is_file() {
                 Client::open(&directory, password.as_bytes(), ca).await?
             } else {
@@ -333,9 +390,13 @@ async fn main() -> Result<()> {
             drop(password);
             let count = client.sync().await?;
             println!(
-                "@{} on {} with {count} new messages",
-                client.username(),
-                client.device()
+                "{}",
+                trf!(
+                    "@{} on {} with {count} new messages",
+                    "已登录 @{}，设备 {}，{count} 条新消息",
+                    client.username(),
+                    client.device()
+                )
             );
             return Ok(());
         }
@@ -344,7 +405,7 @@ async fn main() -> Result<()> {
     let info = select_profile(&root, opts.server.as_deref(), opts.account.as_deref())?
         .context("no local account. Run chat register or chat login USER")?;
     let dir = info.directory;
-    let password = secret(pw_file, "Account password: ", false)?;
+    let password = secret(pw_file, tr("Account password: ", "账号密码："), false)?;
     let mut c = if matches!(command, Command::History { offline: true, .. }) {
         Client::open_offline(&dir, password.as_bytes(), ca).await?
     } else {
@@ -352,10 +413,14 @@ async fn main() -> Result<()> {
     };
     match command {
         Command::Password { new_password_file } => {
-            let new = secret(new_password_file.as_deref(), "New account password: ", true)?;
+            let new = secret(
+                new_password_file.as_deref(),
+                tr("New account password: ", "新的账号密码："),
+                true,
+            )?;
             c.change_password(password.as_bytes(), new.as_bytes())
                 .await?;
-            println!("Password changed");
+            println!("{}", tr("Password changed", "密码已更改"));
         }
         command => {
             drop(password);
@@ -367,10 +432,9 @@ async fn main() -> Result<()> {
 
 async fn run(mut c: Client, command: Command) -> Result<()> {
     match command {
-        Command::Tui => tui::run(c).await?,
         Command::Revoke { device } => {
             c.revoke(device).await?;
-            println!("Revoked {device}");
+            println!("{}", trf!("Revoked {device}", "已撤销设备 {device}"));
         }
         Command::Devices => {
             c.sync().await?;
@@ -420,11 +484,11 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             fingerprint,
         } => {
             c.verify(&username, &fingerprint).await?;
-            println!("Verified @{username}");
+            println!("{}", trf!("Verified @{username}", "已核验 @{username}"));
         }
         Command::Sync => {
             let count = c.sync().await?;
-            println!("{count} new messages");
+            println!("{}", trf!("{count} new messages", "{count} 条新消息"));
         }
         Command::Rooms => {
             c.sync().await?;
@@ -481,7 +545,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
         } => {
             c.sync().await?;
             let n = c.download(room, position, &destination).await?;
-            println!("Saved {n} bytes");
+            println!("{}", trf!("Saved {n} bytes", "已保存 {n} 字节"));
         }
         Command::Send { room, text } => println!("{}", c.send(room, &read_text(text)?).await?),
         Command::History {

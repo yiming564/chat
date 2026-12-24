@@ -10,11 +10,11 @@ Let people register, sign in, navigate and share files without leaving the termi
 
 - [x] Review the released protocol, renderer, deployment defaults and test harness.
 - [x] Configure [email registration and password login](../adrs/0006-registration-and-login.md) and check multiple accounts.
-- [ ] Complete the interactive registration, login and account selection screens.
-- [ ] Follow the terminal locale in the TUI and CLI, with English and Simplified Chinese.
+- [x] Complete the interactive registration, login and account selection screens.
+- [x] Follow the terminal locale in the TUI and CLI, with English and Simplified Chinese.
 - [x] Add typed, [encrypted attachments](../adrs/0007-encrypted-attachments.md) with authenticated chunk storage and recovery.
-- [ ] Implement mouse controls, completion, file drops, image previews and compact sender groups.
-- [ ] Capture and inspect a high-resolution terminal screenshot for both READMEs.
+- [x] Implement mouse controls, completion, file drops, image previews and compact sender groups.
+- [x] Capture and inspect a high-resolution terminal screenshot for both READMEs.
 - [ ] Check the Rust workspace, real services, pseudo-terminal behavior, deployment and translations.
 
 ## Verification
@@ -29,6 +29,10 @@ Let people register, sign in, navigate and share files without leaving the termi
 | Release binaries with `--capacity` | Verified 2,000 registered accounts, one distribution, two stored messages and 4,000 inbox entries in 555 seconds. |
 | `--files` | Passed encrypted retry after lost chunk and post acknowledgments, consent, history access, image decoding, corrupt download rejection and no-overwrite checks. |
 | `--native --large` | Compared SHA-256 after transferring 1 GiB in 512 requests. Largest request body was 2,097,239 bytes. Rejected one additional byte before upload. |
+| Terminal sessions with Docker | Passed English and Chinese sign-in, registration, masked input, two simultaneous profiles, account locking, clickable controls and completion. A pseudo-terminal negotiated Sixel, received image data and saved the original. |
+| Compact history | Checked timestamps, a half-hour time zone, a local midnight boundary, consecutive senders, a blank row between authors, scrolling and narrow layouts. |
+| Cover | Captured the 96×22 Ratatui grid using uniform-scale DejaVu Sans Mono outlines. Inspected Chromium at 375, 830, 1,000 and 1,600 pixels and Firefox at 830 pixels. |
+| Workspace | Strict Clippy and 32 regular Rust tests passed. The live capacity test is separate. |
 
 ## Handoff
 

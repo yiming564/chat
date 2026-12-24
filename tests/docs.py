@@ -63,7 +63,22 @@ def main():
         assert examples(en) == examples(zh), (en, "shell commands differ")
     for file in CN.rglob("*.md"):
         assert (DOCS / file.relative_to(CN)).is_file(), (file, "missing English source")
-    ElementTree.parse(DOCS / "assets/terminal.svg")
+    image = ElementTree.parse(DOCS / "assets/terminal.svg").getroot()
+    svg = "{http://www.w3.org/2000/svg}"
+    assert image.attrib["preserveAspectRatio"] == "xMidYMid meet"
+    assert image.attrib["viewBox"] == f'0 0 {image.attrib["width"]} {image.attrib["height"]}'
+    assert not list(image.iter(svg + "text")), "browser fonts can change terminal geometry"
+    paths = {p.attrib["id"] for p in image.iter(svg + "path")}
+    assert len(paths) > 50
+    for elem in image.iter():
+        assert "textLength" not in elem.attrib
+        if elem.tag == svg + "use":
+            ref = elem.attrib["{http://www.w3.org/1999/xlink}href"]
+            assert ref.startswith("#") and ref[1:] in paths
+        transform = elem.attrib.get("transform", "")
+        for match in re.finditer(r"scale\(([\d.]+) (-?[\d.]+)\)", transform):
+            assert float(match[1]) == abs(float(match[2])), "glyph proportions changed"
+    assert len(list(image.iter(svg + "use"))) > 500
     print(f"PASS  {len(pairs)} English and Chinese document pairs, links, shell examples and SVG")
 
 

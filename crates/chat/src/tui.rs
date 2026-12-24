@@ -1,16 +1,22 @@
+mod auth;
+mod commands;
+mod controls;
 mod editor;
+mod files;
+mod graphics;
 #[cfg(test)]
 mod preview;
 mod render;
 mod session;
 
+use crate::i18n::{error, tr};
 use anyhow::{Context, Result, ensure};
 use chat_client::{Client, Notification};
 use chat_protocol::Id;
 use crossterm::{
     event::{
-        DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEvent,
-        KeyEventKind, KeyModifiers as Mod,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod,
     },
     execute,
 };
@@ -51,6 +57,10 @@ struct Ui {
     command_busy: bool,
     next: Option<Job>,
     sync: bool,
+    lock: bool,
+    controls: controls::Controls,
+    graphics: graphics::Graphics,
+    transfer: Option<chat_client::Progress>,
 }
 
 impl Ui {
@@ -73,10 +83,17 @@ impl Ui {
             command_busy: false,
             next: None,
             sync: true,
+            lock: false,
+            controls: controls::Controls::default(),
+            graphics: graphics::Graphics::default(),
+            transfer: None,
         }
     }
 
     fn open(&mut self, panel: Panel) {
+        self.controls.details = None;
+        self.controls.can_save = false;
+        self.controls.upload = None;
         self.panel = Some(panel);
         self.panel_offset = 0;
         self.confirm = false;
@@ -84,11 +101,11 @@ impl Ui {
 
     fn schedule(&mut self, focus: Focus, task: Task) {
         if let Some(Job {
-            task: Task::Input(_),
+            task: Task::Input(_) | Task::Upload(_),
             ..
         }) = self.next
         {
-            self.notice = Some("Waiting to send".into());
+            self.notice = Some(tr("Waiting to send", "等待发送").into());
             return;
         }
         self.next = Some(Job { focus, task });
@@ -138,100 +155,6 @@ impl Ui {
         }
     }
 
-    fn submit(&mut self, confirmed: bool) -> bool {
-        let text = self.editor.text.trim();
-        if text.is_empty() {
-            return false;
-        }
-        if self.editor.text.starts_with('/') {
-            match text {
-                "/quit" => return true,
-                "/help" => {
-                    self.open(Panel::help());
-                    self.editor = Editor::default();
-                    return false;
-                }
-                "/leave" | "/block" | "/dissolve" if !confirmed => {
-                    let title = self
-                        .view
-                        .selected()
-                        .map_or("this room", |c| c.title.as_str());
-                    self.open(Panel {
-                        title: "Confirm room change".into(),
-                        lines: vec![
-                            format!("Run {text} in {title}?"),
-                            String::new(),
-                            "Press Y to continue or Esc to cancel.".into(),
-                        ],
-                    });
-                    self.confirm = true;
-                    return false;
-                }
-                _ => {}
-            }
-        }
-        if self.next.is_some() || self.command_busy {
-            self.notice = Some("Another operation is queued. Press Enter again when ready.".into());
-            return false;
-        }
-        let input = std::mem::take(&mut self.editor);
-        self.schedule(self.view.focus, Task::Input(input.text));
-        false
-    }
-
-    fn key(&mut self, key: KeyEvent) -> bool {
-        if key.kind == KeyEventKind::Release {
-            return false;
-        }
-        if matches!(key.code, KeyCode::Char('c' | 'd')) && key.modifiers.contains(Mod::CONTROL) {
-            return true;
-        }
-        if self.panel.is_some() {
-            match key.code {
-                KeyCode::Char('y' | 'Y') if self.confirm => {
-                    self.panel = None;
-                    self.confirm = false;
-                    return self.submit(true);
-                }
-                KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('q' | 'n') => {
-                    self.panel = None;
-                    self.confirm = false;
-                }
-                KeyCode::PageDown => {
-                    self.panel_offset += self.height.saturating_sub(1).clamp(1, 20)
-                }
-                KeyCode::PageUp => {
-                    self.panel_offset = self
-                        .panel_offset
-                        .saturating_sub(self.height.saturating_sub(1).clamp(1, 20))
-                }
-                KeyCode::Up => self.panel_offset = self.panel_offset.saturating_sub(1),
-                KeyCode::Down => self.panel_offset += 1,
-                _ => {}
-            }
-            return false;
-        }
-        self.error = None;
-        self.notice = None;
-        match key.code {
-            KeyCode::F(1) => self.open(Panel::help()),
-            KeyCode::Esc => self.editor = Editor::default(),
-            KeyCode::Enter if !key.modifiers.intersects(Mod::SHIFT | Mod::ALT) => {
-                return self.submit(false);
-            }
-            KeyCode::Tab | KeyCode::Down => self.switch(false),
-            KeyCode::BackTab | KeyCode::Up => self.switch(true),
-            KeyCode::PageUp => self.page(true),
-            KeyCode::PageDown => self.page(false),
-            _ => {
-                if !self.editor.edit(key) {
-                    self.error = Some("1 MiB text limit".into());
-                }
-            }
-        }
-        false
-    }
-
     fn apply(&mut self, reply: Reply) {
         match reply.view {
             Ok(view) => {
@@ -242,6 +165,7 @@ impl Ui {
                             .insert(previous.room, std::mem::take(&mut self.editor));
                     }
                     self.editor = self.drafts.remove(&view.focus.room).unwrap_or_default();
+                    self.controls.reset();
                     self.scroll = 0;
                 } else if view.focus.skip != previous.skip {
                     self.scroll = if view.focus.skip < previous.skip {
@@ -254,7 +178,7 @@ impl Ui {
                 }
                 self.view = view;
             }
-            Err(e) => self.error = Some(e.to_string()),
+            Err(e) => self.error = Some(error(&e)),
         }
         match reply.result {
             Ok(outcome) => {
@@ -266,7 +190,7 @@ impl Ui {
                 }
             }
             Err(e) => {
-                self.error = Some(e.to_string());
+                self.error = Some(error(&e));
                 if let Some(draft) = reply.retry
                     && self.editor.text.is_empty()
                 {
@@ -296,11 +220,16 @@ impl Ui {
     }
 }
 
-async fn interact(terminal: &mut ratatui::DefaultTerminal, mut client: Client) -> Result<()> {
+async fn interact(
+    terminal: &mut ratatui::DefaultTerminal,
+    input: &mut EventStream,
+    mut client: Client,
+    picker: Option<ratatui_image::picker::Picker>,
+) -> Result<bool> {
     let mut ui = Ui::new(View::capture(&mut client, Focus::default())?);
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    ui.graphics.picker = picker;
+    let mut progress = client.transfers();
     let mut hints = client.api().notifications();
-    let mut input = EventStream::new();
     let (jobs, receiver) = mpsc::channel(1);
     let (sender, mut replies) = mpsc::channel(1);
     let worker = tokio::spawn(session::work(client, receiver, sender));
@@ -314,13 +243,15 @@ async fn interact(terminal: &mut ratatui::DefaultTerminal, mut client: Client) -
         terminal.draw(|f| render::draw(f, &mut ui))?;
         tokio::select! {
             event=input.next()=>match event.transpose()? {
-                Some(Event::Key(key))=>if ui.key(key){break;},
-                Some(Event::Paste(s)) if ui.panel.is_none()=>{
-                    let value=crate::clean(&s.replace("\r\n","\n").replace('\r',"\n"));
-                    if !ui.editor.insert(&value){ui.error=Some("Paste exceeds 1 MiB".into());}
-                }
+                Some(Event::Key(key)) if ui.key(key)=>break,
+                Some(Event::Paste(s))=>ui.paste(&s),
+                Some(Event::Mouse(m)) if ui.mouse(m)=>break,
                 None=>break,
                 _=>{}
+            },
+            changed=progress.changed()=> {
+                changed.context("client task stopped")?;
+                ui.transfer = *progress.borrow_and_update();
             },
             hint=hints.recv()=>match hint.context("notification task stopped")? {
                 Notification::Connected=>{ui.socket=Connection::Online;ui.sync=true;}
@@ -329,26 +260,51 @@ async fn interact(terminal: &mut ratatui::DefaultTerminal, mut client: Client) -
             },
             _=fallback.tick()=>if !matches!(ui.socket,Connection::Online){ui.sync=true;},
             reply=replies.recv()=>ui.apply(reply.context("client task stopped")?),
-            _=tokio::signal::ctrl_c()=>break,
-            _=term.recv()=>break,
         }
     }
     worker.abort();
-    Ok(())
+    let _ = worker.await;
+    Ok(ui.lock)
 }
 
-pub async fn run(client: Client) -> Result<()> {
+pub async fn run(
+    root: &std::path::Path,
+    server: Option<&str>,
+    account: Option<&str>,
+    ca: Option<&std::path::Path>,
+    password_file: Option<&std::path::Path>,
+) -> Result<()> {
     ensure!(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
         "the TUI requires a terminal. Try chat --help for CLI commands"
     );
     let mut terminal = ratatui::try_init()?;
+    let config = auth::Launch {
+        root,
+        server,
+        account,
+        ca,
+        password_file,
+    };
     let result = async {
-        execute!(io::stdout(), EnableBracketedPaste)?;
-        interact(&mut terminal, client).await
-    }
-    .await;
-    let _ = execute!(io::stdout(), DisableBracketedPaste);
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let picker = graphics::detect();
+        let mut input = EventStream::new();
+        tokio::select! {
+            result = async {
+                let mut first = true;
+                while let Some(client)=auth::sign_in(&mut terminal, &mut input, &config, first).await? {
+                    if !interact(&mut terminal, &mut input, client, picker.clone()).await? { break; }
+                    first = false;
+                }
+                Ok(())
+            } => result,
+            _ = tokio::signal::ctrl_c() => Ok(()),
+            _ = term.recv() => Ok(()),
+        }
+    }.await;
+    let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
     result
 }
@@ -387,6 +343,11 @@ mod tests {
             ],
             messages: vec![Message {
                 heading: "@Pat".to_owned(),
+                sender: first,
+                when: session::Timestamp::from_time(::time::OffsetDateTime::UNIX_EPOCH),
+                position: 1,
+                file_size: None,
+                preview: None,
                 text: "Long text 文 ✨\n".repeat(55),
                 mine: true,
                 breaks: vec![],
@@ -457,6 +418,61 @@ mod tests {
         assert!(!screen.contains("unfinished draft"));
         apply(&mut ui, view(one, two));
         assert_eq!(ui.editor.text, "unfinished draft");
+    }
+
+    #[test]
+    fn compact_rows_keep_individual_times_and_split_at_local_midnight() {
+        let id = Id::new();
+        let other = Id::new();
+        let mut ui = Ui::new(view(id, other));
+        let base = ::time::OffsetDateTime::from_unix_timestamp(1_735_747_140)
+            .unwrap()
+            .replace_time(::time::Time::from_hms(23, 58, 38).unwrap())
+            .replace_offset(::time::UtcOffset::from_hms(5, 30, 0).unwrap());
+        ui.view.messages = (0..4)
+            .map(|n| {
+                let author = if n == 3 { other } else { id };
+                Message {
+                    heading: if author == id { "@First" } else { "@Next" }.into(),
+                    position: n + 1,
+                    when: session::Timestamp::from_time(base + ::time::Duration::minutes(n as i64)),
+                    sender: author,
+                    text: if n == 0 { "a\nb" } else { "ok" }.into(),
+                    file_size: None,
+                    preview: None,
+                    mine: false,
+                    breaks: vec![],
+                }
+            })
+            .collect();
+        let screen = frame(&mut ui, 92, 24);
+        assert_eq!(screen.matches("@First").count(), 2);
+        assert_eq!(screen.matches("@Next").count(), 1);
+        for stamp in ["23:58", "23:59", "00:00", "00:01"] {
+            assert_eq!(screen.matches(stamp).count(), 1);
+        }
+        let stamps = &ui.view.messages;
+        assert_ne!(stamps[1].when.day, stamps[2].when.day);
+        assert!(screen.contains(&stamps[2].when.day));
+        ui.key(KeyEvent::new(KeyCode::F(3), Mod::NONE));
+        ui.key(KeyEvent::new(KeyCode::Left, Mod::NONE));
+        assert!(frame(&mut ui, 92, 24).contains("00:00:38 UTC+05:30"));
+    }
+
+    #[test]
+    fn completions_require_an_explicit_submit_and_survive_resizing() {
+        let mut ui = Ui::new(view(Id::new(), Id::new()));
+        ui.editor.insert("/dis");
+        for (w, h) in [(28, 10), (30, 12), (72, 14), (110, 28)] {
+            frame(&mut ui, w, h);
+        }
+        ui.key(KeyEvent::new(KeyCode::Tab, Mod::NONE));
+        assert_eq!(ui.editor.text, "/dissolve");
+        assert!(ui.next.is_none() && !ui.confirm);
+        ui.key(KeyEvent::new(KeyCode::Enter, Mod::NONE));
+        assert!(ui.confirm && ui.next.is_none());
+        ui.key(KeyEvent::new(KeyCode::Esc, Mod::NONE));
+        assert!(ui.next.is_none() && !ui.confirm);
     }
 
     #[test]
