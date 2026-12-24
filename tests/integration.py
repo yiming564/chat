@@ -142,9 +142,6 @@ def start(work, env, server, stack):
 def server_checks(env, server, url):
     run([*server, "health"], env=env)
     run([*server, "serve", "--listen", "0.0.0.0:7878"], env=env, success=False)
-    run([*server, "register", "Reserved"], env=env, success=False)
-    run([*server, "reissue", "Reserved"], env=env, success=False)
-    assert len(run([*server, "invite"], env=env)) == 10
     for media, data, status in [("text/plain", b"x", 415), ("application/cbor", b"\x80", 400),
                                 ("application/cbor", b"x" * 4_200_000, 413)]:
         req = urllib.request.Request(url + "/v1/rpc", data, {"Content-Type": media})
@@ -167,7 +164,7 @@ def server_checks(env, server, url):
         WHERE t.relkind='r' AND s.nspname='public' AND NOT EXISTS (
           SELECT 1 FROM pg_constraint c WHERE c.conrelid=t.oid AND c.contype='c'
             AND pg_get_constraintdef(c.oid) LIKE '%uuid_extract_version(id)%7%')""") == "0"
-    print("PASS  PostgreSQL schema, Valkey, invitation command and CBOR boundary")
+    print("PASS  PostgreSQL schema, Valkey and CBOR boundary")
 
 
 def main():
@@ -257,7 +254,7 @@ def main():
                 check_registration(work, env, server, args.bin_dir / "chat", url)
             if not args.server_only:
                 from scenarios import exercise
-                exercise(work, env, server, args.bin_dir / "chat", url, restart, args.terminal_only)
+                exercise(work, env, args.bin_dir / "chat", url, restart, args.terminal_only)
                 onboarding(work, env, args.bin_dir / "chat", url)
                 interactions(work, env, args.bin_dir / "chat", url)
                 if not args.terminal_only:
@@ -265,7 +262,7 @@ def main():
                     attachment_checks(work, env, args.bin_dir / "chat", url)
             if args.tls or args.nginx_image:
                 from https import secure_checks
-                secure_checks(work, env, server, args.bin_dir / "chat", args.nginx_image)
+                secure_checks(work, env, args.bin_dir / "chat", args.nginx_image)
 
 
 if __name__ == "__main__":

@@ -158,7 +158,9 @@ jobs:
 
       - name: Test and build both programs
         run: |
-          cargo test --workspace --locked --release
+          # Run native unit tests here. The Linux integration job already runs
+          # the complete 2,000-recipient distribution and the workspace suite.
+          cargo test --workspace --locked --release --lib --bins
           cargo build --workspace --locked --release --bins --examples
 
       - name: Package and run each archived program

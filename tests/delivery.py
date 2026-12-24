@@ -85,7 +85,7 @@ def link(env):
             runner.join()
 
 
-def delivery_checks(work, env, server, chat, owner):
+def delivery_checks(work, env, chat, owner):
     with link(env) as (url, control):
         user = "Riley"
         writer = Device(work, env, chat, url, "riley")
@@ -133,7 +133,7 @@ def delivery_checks(work, env, server, chat, owner):
     print("PASS  redirects, lost acknowledgement, identical retry, corrupt delivery and stale roster", flush=True)
 
 
-def many_devices(work, env, server, chat, url, sender):
+def many_devices(work, env, chat, url, sender):
     primary = Device(work, env, chat, url, "fleet")
     primary.register("Fleet")
     for n in range(8):

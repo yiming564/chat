@@ -134,6 +134,10 @@ docker compose exec -T postgres pg_restore --list < "$HOME/chat.dump"
 
 Keep dumps outside the working tree. Test restoration into an isolated, empty database with the same role names. An old database snapshot can conflict with later local signed histories. Never roll back a live client profile to reuse old ratchets. Before upgrading, read the [changelog](../CHANGELOG.md). Interfaces and stored formats can change without compatibility before 1.0. Preserve originals and test with new directories before migrating any real data.
 
+### Upgrading from 0.2 or 0.3
+
+The new message types require no schema changes. Upgrade readers to see replies and recalls. An older peer can exchange ordinary messages but may keep showing recalled content. The first unlock builds a local message index. Older clients cannot reopen the upgraded profile. See the [client guide](client.md) before switching machines.
+
 ### Upgrading a 0.1.0 installation
 
 Stop the old relay after completing pending sends. Back up PostgreSQL and configure SMTP. Upgrade the service and all clients together. The database migration retains registered accounts and disables unused reservations. These accounts can sign in without retroactive email verification. Old activation and device pairing commands are gone.

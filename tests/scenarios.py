@@ -58,7 +58,7 @@ class Device:
             raise AssertionError(f"{self.directory.name}: {args[0]} failed\n{e}") from e
 
 
-def exercise(work, env, server, chat, url, restart, terminal_only):
+def exercise(work, env, chat, url, restart, terminal_only):
     def new(name, *args, **kwargs):
         return Device(work, env, chat, url, name, *args, **kwargs)
 
@@ -197,10 +197,11 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     b("send", room, data=value)
     assert replacement("history", room, "--limit", "1").endswith(value.decode())
     assert sql(env, f"SELECT count(*) FROM messages WHERE position(convert_to('{marker}', 'UTF8') IN packet) > 0") == "0"
+    password_bytes = updated.read_bytes().strip()
     for path in work.rglob("*.vault"):
         assert path.stat().st_mode & 0o077 == 0
         raw = path.read_bytes()
-        assert marker.encode() not in raw and updated.read_bytes().strip() not in raw
+        assert marker.encode() not in raw and password_bytes not in raw
     assert marker not in (work / "server.log").read_text()
     print("PASS  1 MiB UTF-8 boundary, PostgreSQL ciphertext and encrypted client files", flush=True)
 
@@ -208,8 +209,8 @@ def exercise(work, env, server, chat, url, restart, terminal_only):
     terminal_rooms(register("Terry", "Terry"), b)
 
     from delivery import delivery_checks, many_devices
-    delivery_checks(work, env, server, chat, b)
-    many_devices(work, env, server, chat, url, b)
+    delivery_checks(work, env, chat, b)
+    many_devices(work, env, chat, url, b)
 
 
 def message_actions(work, env, chat, url):
@@ -250,7 +251,21 @@ def message_actions(work, env, chat, url):
     restored("--account", "ActionBo", "logout", data=b"no\n", success=False)
     assert "@ActionBo" in restored("accounts")
     restored("--account", "ActionBo", "logout", "--yes")
-    assert "@ActionBo" not in restored("accounts") and "@ActionAda" in restored("accounts")
+    remaining = restored("accounts")
+    assert "@ActionBo" not in remaining and "@ActionAda" in remaining
     assert len(list(restored.directory.rglob("device.vault"))) == 1
     assert bo("history", room, "--offline") == log
-    print("PASS  replies across distinct inboxes, recall ownership, restore, download and local logout", flush=True)
+    # A later group member gets the new reply only. The original account
+    # can recall the reply from another device without exposing the old text.
+    bo("profile", "Bo Lee")
+    assert "Bo Lee @ActionBo" in ada("rooms")
+    ada("invite", private, "ActionBo")
+    bo("accept", private)
+    ada("send", private, "--reply-to", "1", "After joining")
+    seen = bo("history", private)
+    assert "Unrelated" not in seen and "↪ [unavailable] After joining" in seen
+    target = restored("history", private, "--limit", "1", password=ada.password).split("\t")[0]
+    restored("recall", private, target, password=ada.password)
+    assert bo("history", private).endswith("[recalled]")
+    assert ada("history", private, "--limit", "1").endswith("[recalled]")
+    print("PASS  reply visibility, cross-device recall, archive restore, attachment access and selective logout", flush=True)

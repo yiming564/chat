@@ -16,7 +16,7 @@
 
 ## 本地检查
 
-在干净的检出目录根部执行。测试会绑定临时回环端口，使用随机账号密码，结束后清理自己的容器和数据卷。不会复用运维人员的 Compose 项目。
+只运行与改动相关的检查，复用仍然有效的本地和 CI 结果。在干净的检出目录根部执行。测试会绑定临时回环端口，使用随机账号密码，结束后清理自己的容器和数据卷。不会复用运维人员的 Compose 项目。
 
 ```sh
 python3 tests/docs.py
@@ -33,16 +33,16 @@ python3 tests/integration.py --image chatd:local --deployment
 
 `--native` 使用本机已有的 PostgreSQL 和 Valkey。`--tls` 使用本地支持混合 TLS 的 NGINX。部署测试需要本机已有 PostgreSQL 18 Alpine 和 Valkey 9 Alpine 镜像，前面的联调命令会按需下载。执行 `cargo build --workspace --release --locked` 后，可用 `--bin-dir target/release` 选择优化构建。
 
-使用 `--onboarding`、`--terminal-only`、`--server-only` 或 `--files` 缩小[联调套件](../../tests/integration.py)的范围。终端测试使用真实二进制和伪终端，协商图形能力，检查 Kitty 像素与占位、iTerm2 和 Sixel 序列以及 Unicode 降级。SMTP 邮件投递至临时回环收件箱。结果和限制见[验证记录](plans/terminal.md#验证)。
+使用 `--actions` 检查回复可见性、撤回与本机登出，使用 `--interactions` 检查手势和预览。使用 `--onboarding`、`--terminal-only`、`--server-only` 或 `--files` 缩小[联调套件](../../tests/integration.py)的范围。终端测试使用真实二进制和伪终端，协商图形能力，检查 Kitty 像素与占位、iTerm2 和 Sixel 序列以及 Unicode 降级。SMTP 邮件投递至临时回环收件箱。结果和限制见[验证记录](plans/terminal.md#验证)。
 
-以下额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。使用 0.2.0 程序时，测试会重开已有账号目录，读取旧图片并与旧客户端交换消息。
+以下额外检查在 CI 之外单独运行。升级测试需要在独立目录提供两个旧版二进制。测试会创建临时 0.1.0 数据库，发送消息后执行迁移并验证账号身份保持不变，新客户端不会读取旧设备密钥文件。使用 0.2 或 0.3 程序时，测试会建立索引并重新打开已有账号目录，读取旧图片并与旧客户端交换消息。
 
 ```sh
 cargo build --workspace --release --locked
 python3 tests/integration.py --bin-dir target/release --capacity
 python3 tests/integration.py --bin-dir target/release --large
 python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
-python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.2.0/bin
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.3.1/bin
 ```
 
 常规套件中的[协议容量测试](../../crates/protocol/tests/capacity.rs)逐个验证所有接收者能解密同一条消息。完整 `--capacity` 测试通过邮箱验证注册 2,001 个账号，将 2,000 个账号加入同一房间并检查超员拒绝。两条实际消息共享一个周期，生成 4,000 条有序投递。延迟同步的客户端会验证全部历史。测试约需十分钟，衡量顺序注册和分发能力，未模拟并发登录。
@@ -71,7 +71,7 @@ UPDATE_TERMINAL_PREVIEW=1 cargo test --locked -p chat terminal_preview
 
 ## 原生程序包和 GitHub Releases
 
-[构建矩阵](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)在 Ubuntu 24.04 x64 和 ARM64、macOS 15（Apple 芯片）、Windows Server 2025 x64 MSVC 上测试并构建工作区。每台构建机从压缩包中读取两个发行程序，检查可执行文件头、架构、版本、客户端双语帮助以及空账号目录。Windows 使用 ZIP，Linux 与 macOS 使用保留可执行权限的 gzip 压缩 tar 包。
+[构建矩阵](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)在 Ubuntu 24.04 x64 和 ARM64、macOS 15（Apple 芯片）、Windows Server 2025 x64 MSVC 上测试并构建工作区。Linux 联调任务执行一次 2,000 人协议分发测试。各原生构建机运行发行模式的单元测试，再从压缩包中读取两个发行程序，检查可执行文件头、架构、版本、客户端双语帮助以及空账号目录。Windows 使用 ZIP，Linux 与 macOS 使用保留可执行权限的 gzip 压缩 tar 包。
 
 在使用原生 Rust 工具链的 Linux x64 主机上，可在仓库根目录运行以下命令测试打包。
 

@@ -32,12 +32,13 @@ class Capture(socketserver.StreamRequestHandler):
                         self.wfile.write(b"552 Message too large\r\n")
                         return
                 mail = message_from_bytes(bytes(data), policy=policy.default)
-                found = re.search(r"code is ([0-9]{6})\.", mail.get_content() or "")
+                body = mail.get_content() or ""
+                found = re.search(r"code is ([0-9]{6})\.", body)
                 if not found:
                     self.wfile.write(b"550 expected a chat registration email\r\n")
                     return
                 code = found[1]
-                if f"注册验证码为 {code}" not in mail.get_content():
+                if f"注册验证码为 {code}" not in body:
                     self.wfile.write(b"550 missing matching Chinese code\r\n")
                     return
                 if getattr(self.server, "demo", False):
@@ -49,6 +50,7 @@ class Capture(socketserver.StreamRequestHandler):
                 tmp.write_text(code)
                 tmp.chmod(0o600)
                 tmp.replace(destination)
+                destination = None
                 self.wfile.write(b"250 Stored\r\n")
             elif verb == b"QUIT":
                 self.wfile.write(b"221 Bye\r\n")

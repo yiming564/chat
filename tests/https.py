@@ -28,7 +28,7 @@ def certificates(work):
     return work / "ca.pem"
 
 
-def secure_checks(work, env, server, chat, nginx_image):
+def secure_checks(work, env, chat, nginx_image):
     work = work / "tls"
     work.mkdir(mode=0o700)
     ca = certificates(work)

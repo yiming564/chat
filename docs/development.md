@@ -16,7 +16,7 @@ Use Linux, Rust 2024, a native C build toolchain and Python 3. CI pins the teste
 
 ## Local checks
 
-Run from the root of a clean checkout. The tests bind temporary loopback ports, use random account passwords and clean up their own containers and volumes. They do not use the operator's Compose project.
+Choose the checks that cover the change. Reuse valid local and CI results. Run from the root of a clean checkout. The tests bind temporary loopback ports, use random account passwords and clean up their own containers and volumes. They do not use the operator's Compose project.
 
 ```sh
 python3 tests/docs.py
@@ -33,16 +33,16 @@ python3 tests/integration.py --image chatd:local --deployment
 
 Use `--native` to run PostgreSQL and Valkey from existing local installations. Use `--tls` for a local NGINX with hybrid TLS support. The deployment test expects the PostgreSQL 18 Alpine and Valkey 9 Alpine images in the local image store. The preceding integration run downloads them if needed. `--bin-dir target/release` selects an optimized client and server after `cargo build --workspace --release --locked`.
 
-Use `--onboarding`, `--terminal-only`, `--server-only` or `--files` to narrow the [integration suite](../tests/integration.py). Terminal tests use real binaries and pseudo-terminals. They negotiate graphics, check Kitty pixel data and positions, inspect iTerm2 and Sixel sequences and verify Unicode fallback. SMTP delivers to a disposable loopback inbox. Check the [verification record](plans/terminal.md#verification) for results and limitations.
+Use `--actions` for reply visibility, recall and local logout, or `--interactions` for gestures and previews. Use `--onboarding`, `--terminal-only`, `--server-only` or `--files` to narrow the [integration suite](../tests/integration.py). Terminal tests use real binaries and pseudo-terminals. They negotiate graphics, check Kitty pixel data and positions, inspect iTerm2 and Sixel sequences and verify Unicode fallback. SMTP delivers to a disposable loopback inbox. Check the [verification record](plans/terminal.md#verification) for results and limitations.
 
-These larger checks run separately from CI. Run the upgrade check only if you have both original binaries in a separate directory. It starts a disposable 0.1.0 database, sends messages, migrates and checks identity continuity without reading the old client vault into the new client. With 0.2.0 binaries the check reopens the existing profile, reads old images and exchanges messages with an older peer.
+These larger checks run separately from CI. Run the upgrade check only if you have both original binaries in a separate directory. It starts a disposable 0.1.0 database, sends messages, migrates and checks identity continuity without reading the old client vault into the new client. With 0.2 or 0.3 binaries the check indexes and reopens the existing profile, reads old images and exchanges messages with an older peer.
 
 ```sh
 cargo build --workspace --release --locked
 python3 tests/integration.py --bin-dir target/release --capacity
 python3 tests/integration.py --bin-dir target/release --large
 python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.1.0/bin
-python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.2.0/bin
+python3 tests/integration.py --bin-dir target/release --upgrade-from /path/to/v0.3.1/bin
 ```
 
 The [protocol capacity test](../crates/protocol/tests/capacity.rs) in the regular suite checks decryption by every recipient. The full `--capacity` test registers 2,001 accounts through email verification, joins 2,000 to one room and checks that an extra member is refused. Two real messages share one period and generate 4,000 ordered deliveries. A reader that deferred synchronization verifies the entire history. This takes about ten minutes and measures sequential registration and fan-out. Concurrent logins are outside that measurement.
@@ -71,7 +71,7 @@ The registry receives `ghcr.io/yiming564/chatd:sha-<full commit>` and `ghcr.io/y
 
 ## Native archives and GitHub Releases
 
-The [runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) tests and builds the workspace on Ubuntu 24.04 x64 and ARM64, macOS 15 on Apple silicon, and Windows Server 2025 x64 with MSVC. Each runner checks both release binaries inside their archives, including the executable header, architecture, version, localized client help and a clean account directory. Windows uses ZIP. Linux and macOS use gzip-compressed tar archives with executable permissions.
+The [runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) tests and builds the workspace on Ubuntu 24.04 x64 and ARM64, macOS 15 on Apple silicon, and Windows Server 2025 x64 with MSVC. The Linux integration job runs the 2,000-recipient protocol fixture once. Each native runner runs release-mode unit tests and checks both release binaries inside their archives, including the executable header, architecture, version, localized client help and a clean account directory. Windows uses ZIP. Linux and macOS use gzip-compressed tar archives with executable permissions.
 
 To exercise packaging on a Linux x64 host with the native Rust toolchain, run the following commands from the project root.
 
