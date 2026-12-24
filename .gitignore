@@ -7,3 +7,4 @@
 *.vault
 *.vault.lock
 *.code
+__pycache__/

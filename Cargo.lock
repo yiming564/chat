@@ -442,14 +442,12 @@ dependencies = [
  "axum",
  "chat-protocol",
  "clap",
- "futures-util",
  "minicbor",
  "redis",
  "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "url",
  "uuid",
 ]
 

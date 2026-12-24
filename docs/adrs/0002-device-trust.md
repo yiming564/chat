@@ -15,7 +15,7 @@ Use the account root as the persistent contact identity. Pin its fingerprint on 
 
 Store end-to-end encrypted history backups on the service. Do not use client-to-client history copying or manual history export files. Keep the ability to decrypt history separate from a live ratchet's ability to send.
 
-Use a random 256-bit master key for private account data. Store the encrypted master key in a versioned unlock slot. Only password slots with [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html) are in scope initially. A password change rewraps the master key. A future hardware or SSH unlock method can have its own slot format. Never send the password to the service. Derive device-specific storage keys from the master key. Do not issue a separate recovery code or ask for a device password.
+Use a random 256-bit master key for private account data. Store the encrypted master key in a versioned unlock slot. Only password slots with [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html) are in scope initially. Changing a password requires authenticating through the current slot, unwrapping the existing master and wrapping it again with a new salt and password. With no other slot, forgetting the password leaves no recovery path through the service. A future hardware or SSH unlock method can have its own slot format. Never send the password to the service. Derive device-specific storage keys from the master key. Do not issue a separate recovery code or ask for a device password.
 
 ## Alternatives
 
@@ -23,4 +23,4 @@ Requiring the root for every device change increases routine exposure to the rec
 
 ## Consequences
 
-Before a fingerprint is verified independently, the first directory response is trusted. A compromised active device can authorize another device. Anyone with the account password can attempt full recovery. Revoking a device cannot undo compromise of the password, master key or root secrets. Retained copies of an older password slot can still unlock the same master key with the old password. No administrator password reset can reconstruct the user's original secrets.
+Before a fingerprint is verified independently, the first directory response is trusted. A compromised active device can authorize another device. Anyone with the account password can attempt full recovery. Revoking a device cannot undo compromise of the password, master key or root secrets. No administrator password reset can reconstruct the user's original secrets.

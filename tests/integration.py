@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Black-box checks using disposable services, real binaries and an optional image."""
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def run(cmd, *, data=None, success=True, **kwargs):
+    result = subprocess.run(cmd, input=data, capture_output=True, timeout=120, **kwargs)
+    if (result.returncode == 0) != success:
+        raise AssertionError(f"{cmd[0]} unexpected status {result.returncode}\n"
+                             f"{result.stderr.decode(errors='replace')[-1500:]}")
+    return result.stdout.decode().strip()
+
+
+@contextlib.contextmanager
+def process(command, env, log):
+    with log.open("ab") as output:
+        p = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            yield p
+        except BaseException:
+            print(log.read_text(errors="replace")[-1500:])
+            raise
+        finally:
+            p.terminate()
+            try:
+                p.wait(8)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+
+@contextlib.contextmanager
+def services(work):
+    env = os.environ.copy()
+    dbpass = secrets.token_hex(24)
+    kvpass = secrets.token_hex(24)
+    dbport, kvport = port(), port()
+    env["CHAT_DATABASE_URL"] = f"postgres://chat:{dbpass}@127.0.0.1:{dbport}/postgres?sslmode=disable"
+    env["CHAT_VALKEY_URL"] = f"redis://:{kvpass}@127.0.0.1:{kvport}/0"
+    env["CHAT_LISTEN"] = f"127.0.0.1:{port()}"
+    env["PGPASSWORD"] = dbpass
+    pg = Path(run(["pg_config", "--bindir"]))
+    secret = work / "pw"
+    secret.write_text(dbpass)
+    db = work / "pg"
+    run([pg / "initdb", "-U", "chat", "-D", db, "--auth-host=scram-sha-256",
+         "--auth-local=trust", "--pwfile", secret, "--encoding=UTF8", "--no-locale"])
+    run([pg / "pg_ctl", "-D", db, "-l", work / "postgres.log", "-o",
+         f"-F -h 127.0.0.1 -k {work} -p {dbport}", "-w", "start"])
+    try:
+        with process(["valkey-server", "--port", str(kvport), "--bind", "127.0.0.1",
+                      "--requirepass", kvpass, "--save", "", "--appendonly", "no",
+                      "--dir", work], env, work / "valkey.log"):
+            for _ in range(100):
+                try:
+                    with socket.create_connection(("127.0.0.1", kvport), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            yield env
+    finally:
+        run([pg / "pg_ctl", "-D", db, "-m", "immediate", "-w", "stop"])
+
+
+def sql(env, query):
+    return run(["psql", "-XAt", env["CHAT_DATABASE_URL"], "-v", "ON_ERROR_STOP=1",
+                "-c", query], env=env)
+
+
+def start(work, env, server, stack):
+    p = stack.enter_context(process([*server, "serve"], env, work / "server.log"))
+    url = "http://" + env["CHAT_LISTEN"]
+    for _ in range(150):
+        if p.poll() is not None:
+            raise AssertionError("server stopped before becoming ready")
+        try:
+            with urllib.request.urlopen(url + "/healthz", timeout=2) as response:
+                assert response.headers.get_content_type() == "application/cbor"
+                assert response.read() == b"\x67chat-v1"
+                return url
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError("server did not become ready")
+
+
+def server_checks(env, server, url):
+    for invalid in ["+alpha", "alpha+beta", "alias~", "a@b"]:
+        run([*server, "register", invalid], env=env, success=False)
+    for name in ["Case", "case", "One_user.ok-3"]:
+        run([*server, "register", name], env=env)
+    run([*server, "register", "case"], env=env, success=False)
+    previous = run([*server, "register", "Unclaimed"], env=env)
+    fresh = run([*server, "reissue", "Unclaimed"], env=env)
+    assert previous != fresh and previous.split(".")[0] == fresh.split(".")[0]
+    assert len(run([*server, "users"], env=env).splitlines()) == 4
+    for media, data, status in [("text/plain", b"x", 415), ("application/cbor", b"\x80", 400),
+                                ("application/cbor", b"x" * 4_200_000, 413)]:
+        req = urllib.request.Request(url + "/v1/rpc", data, {"Content-Type": media})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            raise AssertionError("malformed frame was accepted")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == status and exc.headers.get_content_type() == "application/cbor", exc
+    count = sql(env, """SELECT count(*) FROM information_schema.tables t
+        WHERE table_schema='public' AND table_type='BASE TABLE' AND NOT EXISTS (
+         SELECT 1 FROM information_schema.table_constraints c
+         JOIN information_schema.key_column_usage k USING (constraint_schema,constraint_name,table_name)
+         JOIN information_schema.columns x ON x.table_schema=k.table_schema
+           AND x.table_name=k.table_name AND x.column_name=k.column_name
+         WHERE c.table_name=t.table_name AND c.constraint_type='PRIMARY KEY'
+           AND x.data_type='uuid' AND x.column_name='id')""")
+    assert count == "0"
+    print("PASS  PostgreSQL schema, Valkey, case-sensitive registration and CBOR boundary")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
+    parser.add_argument("--image", help="Run the relay from this Docker image")
+    parser.add_argument("--server-only", action="store_true")
+    args = parser.parse_args()
+    server = [args.bin_dir / "chatd"]
+    if args.image:
+        server = ["docker", "run", "--rm", "--network=host", "-e", "CHAT_DATABASE_URL",
+                  "-e", "CHAT_LISTEN", "-e", "CHAT_VALKEY_URL", args.image]
+    with tempfile.TemporaryDirectory(prefix="chat-test.") as root:
+        work = Path(root)
+        with services(work) as env, contextlib.ExitStack() as stack:
+            run([*server, "migrate"], env=env)
+            url = start(work, env, server, stack)
+            server_checks(env, server, url)
+            if not args.server_only:
+                from scenarios import exercise
+                exercise(work, env, server, args.bin_dir / "chat", url, stack)
+
+
+if __name__ == "__main__":
+    main()

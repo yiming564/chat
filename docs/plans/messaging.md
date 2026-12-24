@@ -33,7 +33,7 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 
 | Scenario | Expected evidence |
 | --- | --- |
-| Activation and key slots | Expired or reused activation codes fail. Unlocking with the wrong password fails. Rewrapping the master key preserves data. |
+| Activation and key slots | Expired or reused activation codes fail. Unlocking with the wrong password fails. An authenticated password change preserves the master key. A forgotten password cannot be reset. |
 | Trust and account changes | First contact pins a stable fingerprint. A conflicting identity or history blocks further use. A new authorized device sees its own account's sent and received messages. |
 | Direct and group messages | One typed ciphertext serves all recipients. Tests include non-ASCII text, tampering, simultaneous starts, reordered requests and both ratchet directions. |
 | Group membership | A later member receives no earlier history. A former member cannot read new traffic. A stale send races with a membership change without leaking to the wrong roster. |
@@ -56,7 +56,10 @@ Agree on the [first client and server](../specs/messaging.md) and verify the com
 | Signature cost review | Retain 64-byte Ed25519 and 3,309-byte ML-DSA-65 signatures for immediate sender authentication. Measure total wire sizes during implementation. |
 | `cargo test -p chat-protocol --locked --offline -- --nocapture` | 10 tests passed, including 3,999 distribution proofs and 100 live and restored messages. A 5-byte text uses a 3,528-byte signed packet before HTTP framing or initial distribution. |
 | `cargo clippy -p chat-protocol --all-targets --offline -- -D warnings` | Passed. |
+| `cargo build -p chatd --offline` and strict Clippy | Passed. The binary rejected a non-loopback listener before connecting to storage. |
+| `python3 tests/integration.py --server-only` | Passed with disposable PostgreSQL 18 and Valkey 9. Checked registration, reissue, case-sensitive usernames, schema key types, readiness and HTTP error framing. |
+| Password policy clarification | Require the current password for an authenticated change. No alternate slot exists for a forgotten password. The protocol rewrap test passed against the new flow. |
 
 ## Handoff
 
-The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next integrate the terminal client and real database services. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.
+The [spec](../specs/messaging.md) and [protocol](../specs/protocol.md) reflect the design review. Next connect client operations to the service, exercise messaging and recovery, and verify deployments. The user requested an explicit push to `https://github.com/yiming564/chat.git` after the work is complete. No version is approved yet.

@@ -113,7 +113,7 @@ pub struct PasswordSlot {
 }
 
 impl PasswordSlot {
-    pub fn create(account: Id, password: &[u8], master: &Secret) -> Result<Self> {
+    fn create(account: Id, password: &[u8], master: &Secret) -> Result<Self> {
         let kdf = Kdf::fresh(account);
         let unlock = kdf.derive(password)?;
         let verifier = unlock.proof.public()?;
@@ -185,6 +185,16 @@ impl Vault {
 }
 
 impl Signed<Vault> {
+    pub fn rewrap(&self, current: &Unlock, password: &[u8]) -> Result<(Self, Secret)> {
+        self.validate()?;
+        let master = self.body.slot.open(current)?;
+        let root = self.body.root(&master)?;
+        let mut vault = self.body.clone();
+        vault.slot = PasswordSlot::create(vault.identity.id, password, &master)?;
+        vault.revision = Id::new();
+        Ok((Signed::new("vault", vault, &root.key)?, master))
+    }
+
     pub fn validate(&self) -> Result<()> {
         let v = &self.body;
         username(&v.identity.username)?;
@@ -542,9 +552,13 @@ mod tests {
         let slot = &vault.body.slot;
         assert!(slot.open(&slot.kdf.derive(b"wrong")?).is_err());
         let master = slot.open(&slot.kdf.derive(b"one")?)?;
-        let replacement = PasswordSlot::create(identity.id, b"changed", &master)?;
-        let master = replacement.open(&replacement.kdf.derive(b"changed")?)?;
-        vault.body.root(&master)?;
+        let (changed, _) = vault.rewrap(&slot.kdf.derive(b"one")?, b"changed")?;
+        changed.validate()?;
+        assert!(vault.rewrap(&slot.kdf.derive(b"bad")?, b"changed").is_err());
+        let new_slot = &changed.body.slot;
+        let new_master = new_slot.open(&new_slot.kdf.derive(b"changed")?)?;
+        assert!(master.0 == new_master.0);
+        changed.body.root(&new_master)?;
         let mut invalid = slot.kdf.clone();
         invalid.memory_kib = u32::MAX;
         assert!(invalid.derive(b"x").is_err());

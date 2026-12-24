@@ -22,7 +22,7 @@ Use a single versioned CBOR object per HTTP body. Assign stable numeric position
 
 Use independent salts and nonces. The first unlock slot uses the memory-constrained [RFC 9106 Argon2id settings](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4) of 64 MiB, three passes and four lanes. Bind the slot version, KDF parameters, salt and account identity to the authenticated wrap. Check supported KDF parameters before allocating memory. A wrong password must fail authentication before any profile or recovery state is replaced.
 
-The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. A password change replaces the slot. The user must still protect older copies of the encrypted slot, which cannot be retroactively erased.
+The user supplies a single password. Separate the material used to prove access to the encrypted account vault from the key used to unwrap the master key. A recovered client must sign its device reset using the account root. To change the password, prove knowledge of the existing password and unwrap the master key, then sign a fresh slot around that same key. The service checks the prior vault revision and the account root signature. Pairing, device removal and profile updates do not replace the slot. The service cannot reset a forgotten password. Old snapshots of a slot can still unlock the same master with the old password.
 
 ## Distribution at scale
 

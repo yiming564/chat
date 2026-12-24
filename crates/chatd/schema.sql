@@ -1,0 +1,111 @@
+-- PostgreSQL 18+. Apply to a dedicated database in a single transaction.
+SELECT pg_advisory_xact_lock(64473910);
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    username text COLLATE "C" NOT NULL UNIQUE CHECK (username ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+    activation_hash bytea,
+    activation_expires timestamptz,
+    vault bytea,
+    identity bytea,
+    profile bytea,
+    head bytea,
+    revision bigint NOT NULL DEFAULT 0,
+    delivered bigint NOT NULL DEFAULT 0,
+    CHECK ((vault IS NULL) = (activation_hash IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    account uuid NOT NULL REFERENCES accounts(id),
+    public bytea NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    fallback bytea NOT NULL,
+    fallback_used boolean NOT NULL DEFAULT false,
+    fallback_updated timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS devices_active ON devices(account) WHERE active;
+
+CREATE TABLE IF NOT EXISTS prekeys (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    device uuid NOT NULL REFERENCES devices(id),
+    signed_key bytea NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prekeys_device ON prekeys(device, id);
+
+-- Private account grants and room distribution parcels use the same upload path.
+CREATE TABLE IF NOT EXISTS batches (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    owner_device uuid NOT NULL,
+    purpose smallint NOT NULL,
+    committed boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS parts (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    batch uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+    ordinal bigint NOT NULL,
+    target uuid NOT NULL,
+    per_device boolean NOT NULL,
+    part bytea NOT NULL,
+    UNIQUE (batch, ordinal),
+    UNIQUE (batch, target, per_device)
+);
+CREATE TABLE IF NOT EXISTS device_events (
+    id uuid PRIMARY KEY REFERENCES batches(id) CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    account uuid NOT NULL REFERENCES accounts(id),
+    revision bigint NOT NULL,
+    head bytea NOT NULL,
+    event bytea NOT NULL,
+    UNIQUE (account, revision),
+    UNIQUE (account, head)
+);
+CREATE TABLE IF NOT EXISTS rooms (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    state bytea NOT NULL,
+    direct_low uuid REFERENCES accounts(id),
+    direct_high uuid REFERENCES accounts(id),
+    sent bigint NOT NULL DEFAULT 0,
+    CHECK (direct_low IS NULL AND direct_high IS NULL OR direct_low < direct_high),
+    UNIQUE (direct_low, direct_high)
+);
+CREATE TABLE IF NOT EXISTS room_events (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    room uuid NOT NULL REFERENCES rooms(id),
+    revision bigint NOT NULL,
+    head bytea NOT NULL,
+    event bytea NOT NULL,
+    UNIQUE (room, revision)
+);
+CREATE TABLE IF NOT EXISTS room_access (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    account uuid NOT NULL REFERENCES accounts(id),
+    room uuid NOT NULL REFERENCES rooms(id),
+    through_revision bigint NOT NULL,
+    head bytea NOT NULL,
+    UNIQUE (account, room)
+);
+CREATE TABLE IF NOT EXISTS periods (
+    id uuid PRIMARY KEY REFERENCES batches(id) CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    room uuid NOT NULL REFERENCES rooms(id),
+    device uuid NOT NULL REFERENCES devices(id),
+    certificate bytea NOT NULL,
+    next_index integer NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    room uuid NOT NULL REFERENCES rooms(id),
+    room_position bigint NOT NULL,
+    period uuid NOT NULL REFERENCES periods(id),
+    packet bytea NOT NULL,
+    UNIQUE (room, room_position)
+);
+CREATE INDEX IF NOT EXISTS messages_period ON messages(period);
+CREATE TABLE IF NOT EXISTS deliveries (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    account uuid NOT NULL REFERENCES accounts(id),
+    position bigint NOT NULL,
+    message uuid NOT NULL REFERENCES messages(id),
+    UNIQUE (account, position),
+    UNIQUE (account, message)
+);
