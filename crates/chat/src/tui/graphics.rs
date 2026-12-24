@@ -72,11 +72,19 @@ impl Capabilities {
                 }
             }
             if let Some(fields) = sequence
-                .strip_prefix("_Gi=34,")
+                .strip_prefix("_G")
                 .and_then(|s| s.strip_suffix(";OK"))
+                && fields.split(',').any(|field| field == "i=34")
                 && fields.split(',').any(|field| field == "e=T")
             {
                 self.placeholders = Some(fields.split(',').any(|field| field == "U=1"));
+            }
+            if let Some(version) = sequence.strip_prefix("P>|kitty(")
+                && let Some((major, rest)) = version.split_once('.')
+                && let Some((minor, _)) = rest.split_once('.')
+                && let (Ok(major), Ok(minor)) = (major.parse::<u16>(), minor.parse::<u16>())
+            {
+                self.placeholders = Some((major, minor) >= (0, 28));
             }
         }
     }
@@ -87,15 +95,25 @@ fn cell(width: u16, height: u16) -> Option<FontSize> {
         .then_some(FontSize::new(width, height))
 }
 
-fn query(tmux: bool) -> io::Result<Vec<u8>> {
-    // Ask for Kitty graphics, virtual placements, iTerm2, device attributes
-    // (including Sixel) and cell size. A status report terminates the batch.
+fn probe(tmux: bool, native_kitty: bool) -> String {
     let (start, esc, end) = Parser::tmux_start_escape_end(tmux);
-    let request = format!(
-        "{start}{esc}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA{esc}\\\
-        {esc}_Ga=q,i=34,e=T,U=1{esc}\\\
+    // Kitty added Unicode placeholders in 0.28 but only learned the feature
+    // query in 0.50. Earlier releases log a parser error for the "e" field.
+    // Ask native Kitty for XTVERSION and test other implementations directly.
+    let placement = if native_kitty {
+        format!("{esc}[>q")
+    } else {
+        format!("{esc}_Ga=q,i=34,e=T,U=1{esc}\\")
+    };
+    format!(
+        "{start}{esc}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA{esc}\\{placement}\
         {esc}]1337;ReportCellSize\x07{esc}[c{esc}[16t{esc}[5n{end}"
-    );
+    )
+}
+
+fn query(tmux: bool, native_kitty: bool) -> io::Result<Vec<u8>> {
+    // A device status report terminates the batch.
+    let request = probe(tmux, native_kitty);
     let mut out = io::stdout().lock();
     out.write_all(request.as_bytes())?;
     out.flush()?;
@@ -148,7 +166,9 @@ pub fn detect() -> Option<Display> {
             if term == "dumb" {
                 return None;
             }
-            if let Ok(bytes) = query(tmux) {
+            let native_kitty =
+                term == "xterm-kitty" || (tmux && env::var_os("KITTY_WINDOW_ID").is_some());
+            if let Ok(bytes) = query(tmux, native_kitty) {
                 caps.parse(&bytes);
             }
             // Environment hints are unreliable across multiplexers. Never
@@ -279,9 +299,28 @@ mod tests {
         assert_eq!(caps.cell.unwrap().height, 18);
         caps.parse(b"\x1b_Gi=34,e=T;OK\x1b\\");
         assert_eq!(caps.ordered(), [Iterm2, Sixel, Halfblocks]);
-        caps.parse(b"\x1b_Gi=34,e=T,U=1;OK\x1b\\");
+        caps.parse(b"\x1b_GU=1,e=T,i=34;OK\x1b\\");
         assert_eq!(caps.ordered()[0], Kitty);
         assert_eq!(Capabilities::default().ordered(), [Halfblocks]);
+    }
+
+    #[test]
+    fn native_kitty_uses_version_to_detect_unicode_placeholders() {
+        let request = probe(false, true);
+        assert!(request.contains("\x1b[>q"));
+        assert!(!request.contains("e=T"));
+        assert!(probe(false, false).contains("e=T,U=1"));
+        for (version, first) in [
+            ("0.27.1", Sixel),
+            ("0.28.0", Kitty),
+            ("0.32.2", Kitty),
+            ("1.0.0", Kitty),
+        ] {
+            let mut caps = Capabilities::default();
+            let reply = format!("\x1b_Gi=31;OK\x1b\\\x1bP>|kitty({version})\x1b\\\x1b[?64;4c");
+            caps.parse(reply.as_bytes());
+            assert_eq!(caps.ordered()[0], first);
+        }
     }
 
     #[test]
