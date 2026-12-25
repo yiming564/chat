@@ -273,3 +273,15 @@ def resilience(work, terms, tx, rx, settled):
         settled()
         assert timeline(a).count(outbound) == 1
     print("PASS  incoming messages and navigation during held roster and Post responses", flush=True)
+
+    with tx.hold(6) as hit:
+        b.type("/profile ReaderTwo\r")
+        b.until("Display name updated")
+        a.type("/sync\r")
+        pump(terms, hit.is_set)
+        a.type("DuringDirectoryRead\r")
+        pump(terms, lambda: "DuringDirectoryRead" in timeline(b))
+    b.type("RefreshedContact\r")
+    pump(terms, lambda: "ReaderTwo" in timeline(a) and "RefreshedContact" in timeline(a))
+    settled()
+    print("PASS  interrupted profile refresh resumes after an interactive send", flush=True)

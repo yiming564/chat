@@ -176,6 +176,31 @@ impl Client {
         })
     }
 
+    /// Reconciliation may need extra pages, grants or signed directories.
+    /// Each await point is between complete verified transitions. If an
+    /// interactive operation wins, persist the verified prefix and resume
+    /// from its cursor. Never cancel an outgoing publication this way.
+    pub async fn apply_until<T>(
+        &mut self,
+        batch: SyncBatch,
+        priority: impl Future<Output = T>,
+    ) -> Result<(Synced, Option<T>)> {
+        let event = tokio::select! {
+            biased;
+            result = self.apply_sync(batch) => return result.map(|s| (s, None)),
+            event = priority => event,
+        };
+        self.save()?;
+        Ok((
+            Synced {
+                more: true,
+                changed: true,
+                received: 0,
+            },
+            Some(event),
+        ))
+    }
+
     async fn apply_inventory(&mut self, inventory: Inventory) -> Result<bool> {
         let me = self.user();
         let mut changed = false;

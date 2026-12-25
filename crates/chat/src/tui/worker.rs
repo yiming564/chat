@@ -148,6 +148,18 @@ enum Event {
     Transfer(Result<TransferStep>),
 }
 
+async fn interactive(
+    jobs: &mut mpsc::Receiver<Job>,
+    writer: &mut Writer,
+    files: &mut Transfers,
+) -> Result<Option<Event>> {
+    tokio::select! {
+        job = jobs.recv() => Ok(job.map(Event::Job)),
+        Some(step) = writer.steps.join_next() => Ok(Some(Event::Outgoing(step?))),
+        Some(step) = files.jobs.join_next(), if writer.idle() => Ok(Some(Event::Transfer(step?))),
+    }
+}
+
 pub async fn work(
     mut client: Client,
     mut focus: Focus,
@@ -161,21 +173,22 @@ pub async fn work(
     let mut waiting = VecDeque::new();
     let mut echoes = Vec::new();
     let mut refresh = false;
+    let mut priority = None;
     files.resume(&client);
     loop {
-        let event = if writer.idle()
+        let event = if let Some(event) = priority.take() {
+            event
+        } else if writer.idle()
             && let Some(job) = waiting.pop_front()
         {
             Event::Job(job)
         } else {
             tokio::select! {
-                job = jobs.recv() => match job {
-                    Some(job) => Event::Job(job),
+                event = interactive(&mut jobs, &mut writer, &mut files) => match event? {
+                    Some(event) => event,
                     None => return Ok(()),
                 },
                 Some(batch) = pulls.join_next(), if writer.idle() || client.can_receive() => Event::Sync(Box::new(batch?)),
-                Some(step) = writer.steps.join_next() => Event::Outgoing(step?),
-                Some(step) = files.jobs.join_next(), if writer.idle() => Event::Transfer(step?),
             }
         };
         let mut retry = None;
@@ -293,9 +306,20 @@ pub async fn work(
                         Ok(Outcome::default()),
                     )
                 } else {
-                    let result = async { client.apply_sync((*batch)?).await }.await;
+                    let result = async {
+                        client
+                            .apply_until((*batch)?, interactive(&mut jobs, &mut writer, &mut files))
+                            .await
+                    }
+                    .await;
                     match result {
-                        Ok(page) => {
+                        Ok((page, interrupted)) => {
+                            if let Some(event) = interrupted {
+                                priority = event?;
+                                if priority.is_none() {
+                                    return Ok(());
+                                }
+                            }
                             capture = page.changed;
                             (Completed::Sync { more: page.more }, Ok(Outcome::default()))
                         }

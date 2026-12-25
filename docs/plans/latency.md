@@ -18,7 +18,7 @@ The 0.4.1 baseline took 1,368 ms locally, 751 ms to acknowledge and 1,368 ms at 
 
 Five warm sends per row, with the peer unfocused to measure receipt traffic separately. On the default link the first send took 1 / 409 / 554 ms. Timings describe this fixture, not a production guarantee. Keep the distinction between local feedback and delivery when comparing results.
 
-Use `--wan-checks` to hold inbox, roster, publication and chunk responses independently. The test verified navigation, six ordered messages without duplicates, one coalesced read receipt after focus returned, and two-way conversation during upload. The normal integration run covered lost replies, stale rosters, corrupt deliveries, encrypted recovery, local HTTPS and WebSocket reconnects.
+Use `--wan-checks` to hold inbox, roster, publication, directory and chunk responses independently. The test verified navigation, six ordered messages without duplicates, one coalesced read receipt after focus returned, and two-way conversation during upload. A send interrupted a stalled profile lookup and the signed profile refreshed on the next pass. The normal integration run covered lost replies, stale rosters, corrupt deliveries, encrypted recovery, local HTTPS and WebSocket reconnects.
 
 The full local capacity check verified 2,000 accounts, rejection of the next invite, 4,000 inbox entries and one distribution for two messages. Sending took 1.47 s and a cold reader took 1.16 s on loopback without shaping. Both directions of the 0.4.1 relay/client compatibility check passed, as did the local profile upgrade with an old image and an older peer.
 
