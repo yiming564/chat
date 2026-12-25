@@ -19,6 +19,7 @@
 | [0009 — 终端内的原件阅读器](0009-original-reader.md) | 0.3.0 | [0010](0010-message-actions.md) |
 | [0010 — 本地选区与加密消息引用](0010-message-actions.md) | 0.4.0 | [0011](0011-async-delivery.md) |
 | [0011 — 异步投递与已读回执](0011-async-delivery.md) | 尚未发布 | |
+| [0012 — 从 GitHub 更新客户端](0012-client-updates.md) | 尚未发布 | |
 
 ## 记录决策
 

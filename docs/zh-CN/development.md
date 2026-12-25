@@ -75,6 +75,12 @@ UPDATE_TERMINAL_PREVIEW=1 cargo test --locked -p chat terminal_preview
 
 ## 原生程序包和 GitHub Releases
 
+CI 构建官方独立程序包时启用 `chat/official-release` Cargo 特性。发行版打包时请保持该特性关闭，让用户主动启用自动检查。[ADR-0012](adrs/0012-client-updates.md) 说明信任边界。可选的联网测试会将当前官方客户端下载并校验到临时目录，不运行下载的程序。
+
+```sh
+cargo test -p chat --locked update::tests::public_archive -- --ignored
+```
+
 [构建矩阵](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)在 Ubuntu 24.04 x64 和 ARM64、macOS 15（Apple 芯片）、Windows Server 2025 x64 MSVC 上测试并构建工作区。Linux 联调任务执行一次 2,000 人协议分发测试。各原生构建机运行发行模式的单元测试，再从压缩包中读取两个发行程序，检查可执行文件头、架构、版本、客户端双语帮助以及空账号目录。Windows 使用 ZIP，Linux 与 macOS 使用保留可执行权限的 gzip 压缩 tar 包。
 
 在使用原生 Rust 工具链的 Linux x64 主机上，可在仓库根目录运行以下命令测试打包。

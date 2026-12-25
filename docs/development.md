@@ -75,6 +75,12 @@ The registry receives `ghcr.io/yiming564/chatd:sha-<full commit>` and `ghcr.io/y
 
 ## Native archives and GitHub Releases
 
+CI sets the `chat/official-release` Cargo feature for the standalone archives. Leave it off in distribution builds to keep automatic checks opt-in. [ADR-0012](adrs/0012-client-updates.md) documents the trust boundary. An optional network test downloads and verifies the current official client into a disposable directory without running it.
+
+```sh
+cargo test -p chat --locked update::tests::public_archive -- --ignored
+```
+
 The [runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) tests and builds the workspace on Ubuntu 24.04 x64 and ARM64, macOS 15 on Apple silicon, and Windows Server 2025 x64 with MSVC. The Linux integration job runs the 2,000-recipient protocol fixture once. Each native runner runs release-mode unit tests and checks both release binaries inside their archives, including the executable header, architecture, version, localized client help and a clean account directory. Windows uses ZIP. Linux and macOS use gzip-compressed tar archives with executable permissions.
 
 To exercise packaging on a Linux x64 host with the native Rust toolchain, run the following commands from the project root.

@@ -13,6 +13,7 @@ mod reader;
 mod render;
 mod selection;
 mod session;
+mod updates;
 mod worker;
 
 use crate::i18n::{error, tr};
@@ -66,6 +67,7 @@ struct Dialog {
 }
 
 struct Ui {
+    updates: updates::Updates,
     view: View,
     editor: Editor,
     drafts: BTreeMap<Option<Id>, (Editor, Option<u64>)>,
@@ -105,6 +107,7 @@ struct Ui {
 impl Ui {
     fn new(view: View) -> Self {
         Self {
+            updates: updates::Updates::default(),
             view,
             editor: Editor::default(),
             drafts: BTreeMap::new(),
@@ -403,10 +406,12 @@ async fn interact(
     input: &mut EventStream,
     client: Client,
     display: Option<graphics::Display>,
+    updates: &mut updates::Updates,
 ) -> Result<Exit> {
     let mut cache = session::Summaries::default();
     let mut ui = Ui::new(View::capture(&client, Focus::default(), &mut cache)?);
     ui.graphics.display = display;
+    ui.updates = std::mem::take(updates);
     let api = client.api().clone();
     let mut progress = client.transfers();
     let mut hints = client.api().notifications();
@@ -456,6 +461,7 @@ async fn interact(
                 jobs.send(Job {focus: Focus {room:Some(room),skip:0}, task:Task::Receipt(ids), reply_to:None}).await.context("client stopped")?;
             },
             ()=reader::update(&mut ui.reader, &api)=>{},
+            event=ui.updates.poll()=>if let Some(result) = event {ui.updated(result)},
             changed=progress.changed()=> {
                 changed.context("client task stopped")?;
                 ui.transfer = *progress.borrow_and_update();
@@ -471,6 +477,7 @@ async fn interact(
     }
     worker.abort();
     let _ = worker.await;
+    *updates = ui.updates;
     Ok(ui.exit)
 }
 
@@ -480,6 +487,7 @@ pub async fn run(
     account: Option<&str>,
     ca: Option<&std::path::Path>,
     password_file: Option<&std::path::Path>,
+    auto_update: bool,
 ) -> Result<()> {
     ensure!(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
@@ -513,9 +521,10 @@ pub async fn run(
         tokio::select! {
             result = async {
                 let mut first = true;
+                let mut updates = updates::Updates::new(auto_update);
                 while let Some(client)=auth::sign_in(&mut terminal, &mut input, &config, first).await? {
                     let profile = client.profile();
-                    match interact(&mut terminal, &mut input, client, display.clone()).await? {
+                    match interact(&mut terminal, &mut input, client, display.clone(), &mut updates).await? {
                         Exit::Quit => break,
                         Exit::Logout => profile.logout(root)?,
                         Exit::Lock => {}

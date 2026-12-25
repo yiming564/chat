@@ -3,6 +3,7 @@ mod i18n;
 use chat_terminal::{clean, palette};
 use palette::default_dir;
 mod tui;
+mod update;
 
 use i18n::{tr, trf};
 
@@ -48,6 +49,11 @@ struct Options {
         hide_env_values = true
     )]
     password_file: Option<PathBuf>,
+    #[arg(long, global = true, env = "CHAT_AUTO_UPDATE", action = clap::ArgAction::Set,
+        default_value_t = cfg!(feature = "official-release"),
+        value_parser = clap::builder::BoolishValueParser::new(),
+        help = tr("Download verified updates in the TUI and ask before installing.", "在 TUI 中自动下载并校验更新，安装前需确认。"))]
+    auto_update: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -61,6 +67,13 @@ struct NewDevice {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = tr("Check for a stable GitHub client release and confirm installation.", "检查 GitHub 客户端稳定版本，确认后安装。"))]
+    Update {
+        #[arg(long, conflicts_with = "yes", help = tr("Check only. Do not download the archive.", "仅检查，不下载更新包。"))]
+        check: bool,
+        #[arg(long, help = tr("Install without prompting after SHA-256 verification.", "SHA-256 校验通过后直接安装。"))]
+        yes: bool,
+    },
     #[command(about = tr("Register after receiving a verification code by email.", "通过邮箱验证码完成注册。"))]
     Register {
         #[arg(long)]
@@ -275,8 +288,11 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn start(mut opts: Options) -> Result<()> {
-    let root = opts.dir.take().map_or_else(default_dir, Ok)?;
     let command = opts.command.take().unwrap_or(Command::Tui);
+    if let Command::Update { check, yes } = command {
+        return update::command(check, yes).await;
+    }
+    let root = opts.dir.take().map_or_else(default_dir, Ok)?;
     let server = opts.server.as_deref().unwrap_or(LOCAL_SERVER);
     let ca = opts.ca.as_deref();
     let pw_file = opts.password_file.as_deref();
@@ -289,6 +305,7 @@ async fn start(mut opts: Options) -> Result<()> {
                 opts.account.as_deref(),
                 ca,
                 pw_file,
+                opts.auto_update,
             )
             .await;
         }

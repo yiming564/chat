@@ -25,6 +25,19 @@
 
 使用系统解压工具或 `tar -xzf ARCHIVE`，保留随包提供的许可及声明。在解压目录中打开终端运行客户端。Linux 程序包在 Ubuntu 24.04 构建，面向使用 glibc 的系统。两个程序均使用系统 CA 证书。
 
+## 更新 chat
+
+官方独立客户端进入 TUI 时检查 [GitHub Releases](https://github.com/yiming564/chat/releases/latest)，运行期间每 12 小时再次检查。新版稳定客户端会在后台下载。点击更新提示或输入 `/update` 查看版本、安装路径与 SHA-256。按 **Y** 或点击**确认**安装，按 **Esc** 暂缓。安装后可以在方便时重启客户端。0.4.1 及更早版本需要先手动下载一次，才能获得此功能。
+
+设置 `CHAT_AUTO_UPDATE=false` 或传入 `--auto-update false` 可关闭后台请求。自行构建默认手动检查。通过包管理器安装时请用原包管理器更新。更新器只替换当前 `chat` 可执行文件，需要目录写权限。Windows 将上一个版本保留为 `chat.<版本>.bak`。回退前请检查本机档案兼容性。`chatd` 需单独管理。
+
+```sh
+chat update --check
+chat update
+```
+
+第一条命令仅检查，不下载程序包。第二条在安装前询问。明确授权无人值守安装时可使用 `chat update --yes`。无需登录账号。客户端通过 HTTPS 获取[发布校验清单](https://github.com/yiming564/chat/releases/latest/download/SHA256SUMS)，核对相应程序包的 SHA-256 与可执行文件架构。此方案信任 GitHub 和仓库的发布权限。能同时替换程序包及校验清单的人仍能通过校验。目前没有独立的发布者签名验证。
+
 ## 连接
 
 请向管理员获取 HTTPS 服务地址，首次运行时显式指定。将 `chat.example.org` 换成实际域名。

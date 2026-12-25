@@ -90,6 +90,7 @@ Type `/dm @ren` to open a private room. Send a first message immediately. The re
 | `/lookup @ren`, `/verify @ren FINGERPRINT` | Inspect a contact or verify the complete fingerprint |
 | `/sync` | Retry the stored outgoing envelope and refresh history |
 | `/unsent` | Restore a failed draft in this room for editing |
+| `/update` | Check for a stable client or review a [downloaded update](install.md#update-chat) |
 
 Only the owner can invite, remove, rename, transfer or dissolve. The owner must transfer ownership before leaving. A group can have up to 2,000 accounts, including its owner. An outstanding invitation reserves a place. A new member cannot read earlier messages. A returning member keeps their old history and misses the time away.
 

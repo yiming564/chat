@@ -86,12 +86,25 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     };
     let brand = " chat ";
     let tail = format!(" {busy} ● {label} ");
+    let update = ui
+        .updates
+        .badge()
+        .map(|badge| {
+            let left = (area.width as usize).saturating_sub(brand.width() + tail.width() + 4);
+            if badge.width() + 2 <= left {
+                format!(" {badge} ")
+            } else {
+                "↑".to_owned()
+            }
+        })
+        .unwrap_or_default();
     let name = truncate(
         &ui.view.name,
-        (area.width as usize).saturating_sub(tail.width() + brand.width() + 4),
+        (area.width as usize).saturating_sub(tail.width() + brand.width() + update.width() + 4),
     );
     let account = format!(" {name} ▾ ");
-    let fill = (area.width as usize).saturating_sub(tail.width() + brand.width() + account.width());
+    let fill = (area.width as usize)
+        .saturating_sub(tail.width() + brand.width() + account.width() + update.width());
     let rect = Rect::new(
         area.x + brand.width() as u16,
         area.y,
@@ -99,6 +112,10 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         1,
     );
     ui.controls.hit(rect, Action::Lock);
+    let badge = Rect::new(rect.right() + fill as u16, area.y, update.width() as u16, 1);
+    if !update.is_empty() {
+        ui.controls.hit(badge, Action::Update);
+    }
     let title = Line::from(vec![
         Span::styled(
             brand,
@@ -116,6 +133,11 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             })
             .bold(),
         " ".repeat(fill).into(),
+        update.fg(colors().success).bg(if ui.controls.hot(badge) {
+            colors().hover
+        } else {
+            colors().surface
+        }),
         tail.fg(color),
     ]);
     f.render_widget(Paragraph::new(title).bg(colors().surface), area);

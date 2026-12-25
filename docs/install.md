@@ -25,6 +25,19 @@ Checksums detect changes relative to this release. The Windows packages have no 
 
 Extract the archive with the operating system's archive tool or `tar -xzf ARCHIVE`. Keep the included license and notices. Run the client from a terminal in the extracted directory. Linux packages target glibc systems built with Ubuntu 24.04. Both binaries use system CA certificates.
 
+## Update chat
+
+Official standalone builds check [GitHub Releases](https://github.com/yiming564/chat/releases/latest) when you enter the TUI and every 12 hours while active. New stable client archives download in the background. Click the update badge or type `/update` to review the version, destination and SHA-256. Press **Y** or click **Confirm** to install. **Esc** postpones installation. Restart the client when convenient. Existing 0.4.1 and earlier builds need a manual download to get this feature.
+
+Set `CHAT_AUTO_UPDATE=false` or pass `--auto-update false` to disable background requests. Local builds default to manual checks. For a package-manager installation, update through the package manager. The updater only replaces the current `chat` executable in a writable directory. Windows keeps the previous version as `chat.<version>.bak`. Check profile compatibility before reverting. Manage `chatd` separately.
+
+```sh
+chat update --check
+chat update
+```
+
+The first command checks without downloading the archive. The second prompts before installation. Use `chat update --yes` only to explicitly approve unattended installation. No account is required. The client uses the [published checksum list](https://github.com/yiming564/chat/releases/latest/download/SHA256SUMS) over HTTPS and checks the matching archive's SHA-256 and executable architecture. This trusts GitHub and the repository's release permissions. A party able to replace both the archive and the checksum list can pass the check. No independent publisher signature is verified.
+
 ## Connect
 
 Ask the administrator for the HTTPS origin. Set it explicitly on first use. Replace `chat.example.org` with your server name.

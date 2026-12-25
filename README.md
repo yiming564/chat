@@ -28,10 +28,12 @@
 
 - **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available.
 - **Talk in rooms.** Accept or block private requests before reading them. Invite up to 2,000 accounts including the group owner. Every message shows its local time.
+- **Keep typing during sync.** See queued messages immediately. ✓ means accepted by the relay and ✓✓ means read by at least one other account. [Read receipts and retries](docs/client.md#delivery-and-reading).
 - **Share files and pictures.** Drop a file, check the destination and confirm. Uploads use encrypted 2 MiB chunks. The default file limit is 1 GiB. The client detects Kitty, iTerm2 and Sixel for inline previews.
 - **Read attachments in place.** Select an image and click it again to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source.
 - **Use multiple accounts and devices.** Open separate accounts in parallel. Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
 - **Work from scripts.** The same binary provides CLI commands for sending, saving files, managing devices and verifying fingerprints.
+- **Review updates before installing.** Official clients download stable releases in the background. Check the version and SHA-256 with [`/update`](docs/install.md#update-chat).
 
 ## Try it locally
 

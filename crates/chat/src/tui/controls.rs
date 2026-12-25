@@ -8,6 +8,7 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
 pub enum Confirm {
+    Update,
     Room,
     Recall(u64),
     Logout,
@@ -16,6 +17,7 @@ pub enum Confirm {
 
 #[derive(Clone, Copy)]
 pub enum Action {
+    Update,
     Room(Id),
     Message(u64, Option<usize>),
     Menu(super::selection::Operation),
@@ -358,6 +360,11 @@ impl Ui {
         if self.editor.text.starts_with('/') {
             match text {
                 "/quit" => return true,
+                "/update" => {
+                    self.editor = Editor::default();
+                    self.update_prompt();
+                    return false;
+                }
                 "/sync" => {
                     self.editor = Editor::default();
                     self.manual_sync = true;
@@ -527,6 +534,10 @@ impl Ui {
         };
         self.close();
         match action {
+            Confirm::Update => {
+                self.updates.install();
+                false
+            }
             Confirm::Upload(upload) => {
                 self.schedule(self.view.focus, Task::Upload(upload));
                 false
@@ -779,6 +790,7 @@ impl Ui {
                             .move_to(rect.width, mouse.column - rect.x, false);
                     }
                     Action::Command(cmd) => self.start_command(cmd),
+                    Action::Update => self.update_prompt(),
                     Action::Send => return self.submit(false),
                     Action::Help => self.open(Panel::help()),
                     Action::Lock => {

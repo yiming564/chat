@@ -176,6 +176,12 @@ commands![
         "切换图片显示协议（F4）"
     ),
     ("/quit", "", "Close this session", "退出客户端"),
+    (
+        "/update",
+        "",
+        "Check or review a client update",
+        "检查或查看客户端更新"
+    ),
 ];
 
 pub fn takes_user(name: &str) -> bool {
