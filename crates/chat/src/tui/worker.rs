@@ -123,9 +123,13 @@ impl Writer {
     fn begin(&mut self, client: &Client, draft: Draft, op: Completed) -> Result<()> {
         let check = client.check_send(draft)?;
         self.operation = Some(op);
+        self.lookup(check);
+        Ok(())
+    }
+
+    fn lookup(&mut self, check: impl Future<Output = Result<Checked>> + Send + 'static) {
         self.steps
             .spawn(async move { Ok(Step::Checked(Box::new(check.await?))) });
-        Ok(())
     }
 
     fn post(&mut self, client: &Client, resume: bool) -> Result<()> {
@@ -138,11 +142,14 @@ impl Writer {
         Ok(())
     }
 
-    async fn advance(&mut self, client: &mut Client, step: Step) -> Result<bool> {
+    fn advance(&mut self, client: &mut Client, step: Step) -> Result<bool> {
         match step {
             Step::Checked(checked) => {
-                client.stage_send(*checked).await?;
-                self.post(client, false)?;
+                if let Some(next) = client.stage_send(*checked)? {
+                    self.lookup(next);
+                } else {
+                    self.post(client, false)?;
+                }
                 Ok(false)
             }
             Step::Posted(result) => {
@@ -357,7 +364,7 @@ pub async fn work(
                 }
             }
             Event::Outgoing(step) => {
-                let result = async { writer.advance(&mut client, step?).await }.await;
+                let result = step.and_then(|step| writer.advance(&mut client, step));
                 if matches!(result, Ok(false)) {
                     continue;
                 }

@@ -13,6 +13,8 @@ An interactive send used to wait for several full refreshes. Even a healthy WAN 
 
 Keep the selection and reference rules of ADR-0010. Run network reads, checked sends and transfers independently. One device writer owns the persisted outbox, committed ratchets and ordered inbox. Delay committing incoming ratchet changes while publishing a new distribution. A roster check binds the verified room head. Post still locks and checks the live roster. A new period can carry a single page of distribution parts inline. Keep the same representation on retry.
 
+Pin queued text and attachment batches to the room head the user saw. Directory and prekey lookups release the writer. Revalidate the roster when each response arrives and derive the outgoing state from the latest committed ratchets.
+
 Use encrypted [type 6](../specs/protocol.md) to acknowledge a bounded batch of visible incoming messages. One other account suffices. Explicit IDs preserve gaps across membership changes. The relay cannot read the references. Participants can see who issued them, and traffic timing and lengths remain observable.
 
 ## Alternatives and consequences

@@ -135,6 +135,19 @@ def delivery_checks(work, env, chat, owner):
         writer("send", group, "New device roster")
         delivered = tablet("history", group)
         assert "Old device roster" not in delivered and delivered.endswith("New device roster")
+
+        # Three maximum messages exceed the byte limit before the row limit.
+        # A single sync must follow the continuation into the last page.
+        writer("sync")
+        for marker in (b"A", b"B", b"C"):
+            owner("send", group, data=marker * (1024 * 1024))
+        posted = len(control.posts)
+        assert "3 new messages" in writer("sync")
+        assert writer("history", group, "--offset", "1", "--limit", "1").endswith("B" * (1024 * 1024))
+        assert len(control.posts) == posted
+        assert writer("history", group, "--limit", "1").endswith("C" * (1024 * 1024))
+        assert len(control.posts) == posted + 1
+    print("PASS  byte-limited sync continuation and read receipts only on the latest page", flush=True)
     print("PASS  redirects, lost acknowledgement, identical retry, corrupt delivery and stale roster", flush=True)
 
 

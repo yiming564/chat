@@ -207,6 +207,9 @@ def benchmark(work, env, chat, options):
               [round(median(column), 1) for column in zip(*samples)], flush=True)
         if options.wan_checks:
             resilience(work, terms, tx, rx, settled)
+            linked = Device(work, env, chat, f"http://{env['CHAT_LISTEN']}", "Laptop", bob.password)
+            linked("login", "Bob")
+            new_device(terms, tx, linked, room, settled)
         a.quit()
         b.quit()
 
@@ -285,3 +288,24 @@ def resilience(work, terms, tx, rx, settled):
     pump(terms, lambda: "ReaderTwo" in timeline(a) and "RefreshedContact" in timeline(a))
     settled()
     print("PASS  interrupted profile refresh resumes after an interactive send", flush=True)
+
+
+def new_device(terms, tx, linked, room, settled):
+    """A new peer may speak before the sender receives its prekey response."""
+    a, b = terms
+    with tx.hold(15) as prekeys:
+        with tx.hold(6) as directory:
+            a.type("AfterClaim\r")
+            pump(terms, directory.is_set)
+            a.type("\x1b[1;3B")
+            pump(terms, lambda: "Other" in "".join(a.cells[1][a.width // 4:]))
+        pump(terms, prekeys.is_set)
+        a.type("\x1b[1;3A")
+        pump(terms, lambda: "Network" in "".join(a.cells[1][a.width // 4:]))
+        linked("send", room, "BeforeClaim")
+        pump(terms, lambda: "BeforeClaim" in timeline(a))
+        assert "AfterClaim" not in timeline(b)
+    pump(terms, lambda: "AfterClaim" in timeline(b))
+    settled()
+    assert "AfterClaim" in linked("history", room, "--limit", "2")
+    print("PASS  chat and navigation during new-device directory and prekey lookups", flush=True)
