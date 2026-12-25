@@ -130,6 +130,7 @@ impl Screen {
 enum Action {
     Focus(usize),
     Open(usize),
+    Lock(usize),
     Logout(usize),
     Cancel,
     Confirm,
@@ -147,6 +148,8 @@ struct Form {
     issue: Option<String>,
     hits: Vec<(Rect, Action)>,
     logout: Option<usize>,
+    lock: Option<usize>,
+    resume: bool,
     hover: Option<(u16, u16)>,
 }
 
@@ -163,6 +166,8 @@ impl Form {
             issue: None,
             hits: vec![],
             logout: None,
+            lock: None,
+            resume: false,
             hover: None,
         };
         form.entries
@@ -184,6 +189,7 @@ impl Form {
 
     fn use_profile(&mut self, p: &ProfileInfo) {
         self.change(Screen::Login);
+        self.resume = p.remembered();
         self.entries
             .insert(Server, Editor::from(p.server.trim_end_matches('/')));
         self.entries.insert(User, Editor::from(&p.username));
@@ -193,6 +199,8 @@ impl Form {
     fn change(&mut self, screen: Screen) {
         self.screen = screen;
         self.logout = None;
+        self.lock = None;
+        self.resume = false;
         self.issue = None;
         self.focus = match screen {
             Screen::Register | Screen::Login => 1,
@@ -215,6 +223,12 @@ impl Form {
         self.issue = None;
         match action {
             Action::Go(to) => self.change(to),
+            Action::Lock(i) => {
+                if self.profiles.get(i).is_some_and(ProfileInfo::remembered) {
+                    self.lock = Some(i);
+                    return true;
+                }
+            }
             Action::Logout(i) if i < self.profiles.len() => {
                 self.focus = i;
                 self.logout = Some(i);
@@ -226,6 +240,7 @@ impl Form {
             Action::Open(i) => {
                 if let Some(p) = self.profiles.get(i).cloned() {
                     self.use_profile(&p);
+                    return self.resume;
                 } else {
                     self.change(if i == self.profiles.len() {
                         Screen::Login
@@ -293,6 +308,9 @@ impl Form {
                 }
                 KeyCode::Delete if self.screen == Screen::Accounts => {
                     return self.action(Action::Logout(self.focus));
+                }
+                KeyCode::Char('l' | 'L') if self.screen == Screen::Accounts => {
+                    return self.action(Action::Lock(self.focus));
                 }
                 KeyCode::F(2) => self.change(self.screen.alternate().0),
                 KeyCode::F(3) if !self.profiles.is_empty() => self.change(Screen::Accounts),
@@ -373,6 +391,10 @@ impl Form {
     }
 
     async fn advance(&mut self, config: &Launch<'_>) -> Result<Option<Client>> {
+        if let Some(i) = self.lock.take() {
+            self.profiles[i].lock(config.root)?;
+            return Ok(None);
+        }
         if let Some(i) = self.logout.take() {
             self.profiles[i].logout(config.root)?;
             self.profiles = profiles(config.root)?;
@@ -381,6 +403,16 @@ impl Form {
                 self.change(Screen::Login);
             }
             return Ok(None);
+        }
+        if std::mem::take(&mut self.resume) {
+            let directory = profile_path(config.root, self.value(Server), self.value(User))?;
+            return Client::resume(&directory, config.ca)
+                .await?
+                .context(tr(
+                    "Session ended. Enter your password.",
+                    "登录已失效，请输入密码。",
+                ))
+                .map(Some);
         }
         let server = self.value(Server);
         let transport = Transport::new(server, config.ca)?;
@@ -420,7 +452,7 @@ impl Form {
                     .as_bytes();
                 ensure!(!password.is_empty(), "empty password");
                 if self.screen == Screen::Login && directory.join("device.vault").is_file() {
-                    return Ok(Some(Client::open(&directory, password, config.ca).await?));
+                    return Ok(Some(Client::login(&directory, password, config.ca).await?));
                 }
                 let device = self.value(Device);
                 let setup = Setup {
@@ -497,7 +529,16 @@ impl Form {
             self.screen.fields().len() * 3
         };
         let h = area.height.min((rows as u16 + 8).max(12));
-        let bounds = Rect::new((area.width - w) / 2, (area.height - h) / 2, w, h);
+        let art = if area.height >= h + 6 && self.logout.is_none() {
+            6
+        } else {
+            0
+        };
+        let top = (area.height - h - art) / 2;
+        if art != 0 {
+            wordmark(f, area.width, top);
+        }
+        let bounds = Rect::new((area.width - w) / 2, top + art, w, h);
         let row = |n| Rect::new(bounds.x + 2, bounds.y + n, w - 4, 1);
         let title = format!("chat / {}", self.screen.title());
         f.render_widget(panel(&title).bg(colors().surface), bounds);
@@ -560,8 +601,8 @@ impl Form {
             )
             .to_owned(),
             Screen::Accounts => tr(
-                "Enter to unlock · Delete or right-click to log out",
-                "Enter 解锁 · Delete 或右键登出本机账号",
+                "Enter open · L lock · Delete or right-click to log out",
+                "Enter 打开 · L 锁定 · Delete 或右键登出本机账号",
             )
             .into(),
             Screen::Register => tr(
@@ -609,18 +650,42 @@ impl Form {
                     (colors().foreground, colors().background)
                 };
                 let logout = tr(" Log out ", " 登出 ");
+                let lock = if self.profiles.get(i).is_some_and(ProfileInfo::remembered) {
+                    tr(" Lock ", " 锁定 ")
+                } else {
+                    ""
+                };
+                let lock_width = lock.width() as u16;
                 let width = if i < self.profiles.len() {
                     logout.width() as u16
                 } else {
                     0
                 };
                 f.render_widget(
-                    Paragraph::new(truncate(&text, line.width.saturating_sub(width) as usize))
-                        .fg(style.0)
-                        .bg(style.1),
+                    Paragraph::new(truncate(
+                        &text,
+                        line.width.saturating_sub(width + lock_width) as usize,
+                    ))
+                    .fg(style.0)
+                    .bg(style.1),
                     line,
                 );
                 self.hits.push((line, Action::Open(i)));
+                if lock_width > 0 {
+                    let rect = Rect::new(line.right() - width - lock_width, line.y, lock_width, 1);
+                    let hover = self.hover.is_some_and(|p| rect.contains(p.into()));
+                    f.render_widget(
+                        Paragraph::new(lock)
+                            .fg(if hover {
+                                colors().primary
+                            } else {
+                                colors().muted
+                            })
+                            .bg(style.1),
+                        rect,
+                    );
+                    self.hits.push((rect, Action::Lock(i)));
+                }
                 if width > 0 {
                     let rect = Rect::new(line.right() - width, line.y, width, 1);
                     let hover = self.hover.is_some_and(|p| rect.contains(p.into()));
@@ -768,15 +833,17 @@ pub(super) async fn sign_in(
     }
     let mut form = Form::new(config, first)?;
     loop {
-        terminal.draw(|f| form.draw(f, false))?;
-        let Some(event) = input.next().await.transpose()? else {
-            return Ok(None);
-        };
-        if quit(&event) {
-            return Ok(None);
-        }
-        if !form.input(event) {
-            continue;
+        if !form.resume {
+            terminal.draw(|f| form.draw(f, false))?;
+            let Some(event) = input.next().await.transpose()? else {
+                return Ok(None);
+            };
+            if quit(&event) {
+                return Ok(None);
+            }
+            if !form.input(event) {
+                continue;
+            }
         }
         terminal.draw(|f| form.draw(f, true))?;
         let result = {
@@ -803,5 +870,50 @@ pub(super) async fn sign_in(
                 }
             }
         }
+    }
+}
+
+// Keep the wordmark in plain ASCII so glyph width stays stable over SSH.
+fn wordmark(frame: &mut Frame<'_>, width: u16, top: u16) {
+    const NAME: [&str; 5] = [
+        r"        __          __ ",
+        r"  _____/ /_  ____ _/ /_",
+        r" / ___/ __ \/ __ `/ __/",
+        r"/ /__/ / / / /_/ / /_  ",
+        r"\___/_/ /_/\__,_/\__/  ",
+    ];
+    const BUBBLE: [&str; 5] = [
+        " .---------.  ",
+        " |         |  ",
+        " |  o o o  |  ",
+        " '---.  .--'  ",
+        "     |_/      ",
+    ];
+    let icon = if width >= 41 { 14 } else { 0 };
+    let left = (width - 23 - icon) / 2;
+    for (n, row) in NAME.iter().enumerate() {
+        let y = top + n as u16;
+        if icon > 0 {
+            frame.render_widget(
+                Paragraph::new(BUBBLE[n])
+                    .fg(if n == 2 {
+                        colors().foreground
+                    } else {
+                        colors().primary
+                    })
+                    .bold(),
+                Rect::new(left, y, icon, 1),
+            );
+        }
+        frame.render_widget(
+            Paragraph::new(*row)
+                .fg(if n < 3 {
+                    colors().foreground
+                } else {
+                    colors().primary
+                })
+                .bold(),
+            Rect::new(left + icon, y, 23, 1),
+        );
     }
 }

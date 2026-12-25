@@ -13,13 +13,14 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0003 — Hybrid messaging suite and archive](0003-hybrid-messaging.md) | 0.1.0 | |
 | [0004 — Membership and delivery](0004-membership-and-delivery.md) | 0.1.0 | |
 | [0005 — Service and terminal stack](0005-service-and-terminal.md) | 0.1.0 | [0008](0008-terminal-interaction.md) |
-| [0006 — Email registration and password login](0006-registration-and-login.md) | 0.2.0 | |
+| [0006 — Email registration and password login](0006-registration-and-login.md) | 0.2.0 | [0013](0013-online-unlock.md) |
 | [0007 — Encrypted attachments](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — Localized terminal and image negotiation](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
 | [0009 — Original attachments in a native terminal reader](0009-original-reader.md) | 0.3.0 | [0010](0010-message-actions.md) |
 | [0010 — Local selection and encrypted message references](0010-message-actions.md) | 0.4.0 | [0011](0011-async-delivery.md) |
 | [0011 — Asynchronous delivery and read receipts](0011-async-delivery.md) | 0.5.0 | |
 | [0012 — Client updates from GitHub](0012-client-updates.md) | 0.5.0 | |
+| [0013 — Online unlock and local history](0013-online-unlock.md) | Unreleased | |
 
 ## Recording a decision
 

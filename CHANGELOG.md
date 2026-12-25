@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### Added
+
+- Sign in once, switch accounts with F2 and resume online after a restart. Use `/lock` or `chat lock` to require the password locally. The sign-in page now has a responsive ASCII wordmark.
+- Operators can set `CHAT_SESSION_DAYS` (default 0, no deadline) and use `chatd kick USER [--device ID]`. Users can sign out other devices with `/kick ID` or `chat kick ID`.
+
+### Changed
+
+- Online sign-in now requires a server-authorized device session. Upgrade both ends together and enter the account password once on each existing device. Existing identities and encrypted histories stay in place.
+- The first password unlock migrates the local vault to a storage-key-only offline slot. Older clients cannot reopen the upgraded profile. Offline history always requires an explicit password.
+
 ## 0.5.0 - 2026-12-25
 
 ### Added

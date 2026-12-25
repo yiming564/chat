@@ -83,7 +83,7 @@ impl Client {
             .collect();
         async move {
             let mut page = api
-                .sync_page(cursor, serials.keys().copied().collect())
+                .call::<SyncPage>(Call::Sync(cursor, serials.keys().copied().collect()))
                 .await?;
             ensure!(
                 page.rooms.len() <= MAX_PAGE

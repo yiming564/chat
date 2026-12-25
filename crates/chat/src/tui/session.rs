@@ -486,6 +486,35 @@ pub(super) async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Res
     };
     match op {
         "/me" => result.panel = Some(identity(c, c.user())?),
+        "/devices" => {
+            c.sync().await?;
+            let lines = c
+                .me()?
+                .directory
+                .verify()?
+                .active
+                .values()
+                .map(|d| {
+                    let tag = if d.id == c.device() {
+                        tr(" (current)", "（本机）")
+                    } else {
+                        ""
+                    };
+                    format!("{}  {}{tag}", d.id, d.name)
+                })
+                .collect();
+            result.panel = Some(Panel {
+                title: tr("Devices", "设备").into(),
+                lines,
+            });
+        }
+        "/kick" => {
+            let device = arg
+                .parse()
+                .context(tr("Use /kick DEVICE", "请使用 /kick 设备ID"))?;
+            c.kick(device).await?;
+            result.notice = Some(trf!("Signed out {device}", "已踢出设备 {device}"));
+        }
         "/lookup" => {
             let id = c.lookup(name).await?;
             result.panel = Some(identity(c, id)?);

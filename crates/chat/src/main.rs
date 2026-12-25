@@ -96,6 +96,10 @@ enum Command {
     Recover(NewDevice),
     #[command(about = tr("List locally enrolled accounts without unlocking them.", "列出本地账号，无需解锁。"))]
     Accounts,
+    #[command(about = tr("Forget the local sign-in key and keep encrypted data.", "清除本机免密登录密钥，保留加密数据。"))]
+    Lock,
+    #[command(about = tr("Require the account password again on another device.", "让另一台设备重新输入账号密码。"))]
+    Kick { device: Id },
     #[command(about = tr("Remove this local account, including cached history and pending sends.", "移除本机账号、缓存历史和待发消息。"))]
     Logout {
         #[arg(long, help = tr("Skip typing the selected @username to confirm.", "无需输入选中的 @username 确认。"))]
@@ -387,7 +391,7 @@ async fn start(mut opts: Options) -> Result<()> {
             let directory = profile_path(&root, server, name)?;
             let password = secret(pw_file, tr("Account password: ", "账号密码："), false)?;
             let mut client = if !reset && directory.join("device.vault").is_file() {
-                Client::open(&directory, password.as_bytes(), ca).await?
+                Client::login(&directory, password.as_bytes(), ca).await?
             } else {
                 Setup {
                     directory: &directory,
@@ -420,6 +424,11 @@ async fn start(mut opts: Options) -> Result<()> {
         opts.account.as_deref(),
     )?
     .context("no local account. Run chat register or chat login USER")?;
+    if matches!(command, Command::Lock) {
+        info.lock(&root)?;
+        println!("{}", trf!("Locked @{}", "已锁定 @{}", info.username));
+        return Ok(());
+    }
     if let Command::Logout { yes } = command {
         let handle = format!("@{}", info.username);
         if !yes {
@@ -441,9 +450,17 @@ async fn start(mut opts: Options) -> Result<()> {
         return Ok(());
     }
     let dir = info.directory;
+    let offline = matches!(command, Command::History { offline: true, .. });
+    if pw_file.is_none()
+        && !offline
+        && !matches!(command, Command::Password { .. })
+        && let Some(client) = Client::resume(&dir, ca).await?
+    {
+        return run(client, command).await;
+    }
     let password = secret(pw_file, tr("Account password: ", "账号密码："), false)?;
-    let mut c = if matches!(command, Command::History { offline: true, .. }) {
-        Client::open_offline(&dir, password.as_bytes(), ca).await?
+    let mut c = if offline {
+        Client::open_offline(&dir, password.as_bytes(), ca)?
     } else {
         Client::open(&dir, password.as_bytes(), ca).await?
     };
@@ -468,6 +485,11 @@ async fn start(mut opts: Options) -> Result<()> {
 
 async fn run(mut c: Client, command: Command) -> Result<()> {
     match command {
+        Command::Kick { device } => {
+            c.sync().await?;
+            c.kick(device).await?;
+            println!("{}", trf!("Signed out {device}", "已踢出设备 {device}"));
+        }
         Command::Revoke { device } => {
             c.revoke(device).await?;
             println!("{}", trf!("Revoked {device}", "已撤销设备 {device}"));

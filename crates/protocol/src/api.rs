@@ -14,10 +14,11 @@ pub type Token = ByteArray<32>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum Login {
-    #[n(0)]
-    Device(#[n(0)] Id),
+    // 0 was device-only login, which could bypass a session cutoff.
     #[n(1)]
     Password(#[n(0)] String),
+    #[n(2)]
+    Resume(#[n(0)] Id, #[n(1)] Token),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
@@ -32,6 +33,24 @@ pub struct Challenge {
     pub slot: Option<Kdf>,
     #[n(4)]
     pub expires: u64,
+    /// The password authorization epoch or the device session ID.
+    #[n(5)]
+    pub generation: Id,
+    #[n(6)]
+    pub wrapped: Option<Sealed>,
+}
+
+/// Authorized by both the password session and the device signature.
+#[derive(Clone, Encode, Decode)]
+pub struct Remember {
+    #[n(0)]
+    pub device: Id,
+    #[n(1)]
+    pub revision: Id,
+    #[n(2)]
+    pub selector_hash: Hash,
+    #[n(3)]
+    pub wrapped: Sealed,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -40,6 +59,9 @@ pub struct Access {
     pub token: Token,
     #[n(1)]
     pub expires: u64,
+    /// Absolute device session deadline, independent of bearer refresh.
+    #[n(2)]
+    pub until: Option<u64>,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -167,6 +189,8 @@ pub struct Fault {
 pub enum Hint {
     #[n(0)]
     Sync,
+    #[n(1)]
+    SignedOut,
 }
 
 /// Operation numbers are explicit so variants can be moved without changing the format.
@@ -191,6 +215,8 @@ pub enum Call {
     Vault, // Signed<Vault>
     #[n(4)]
     Rewrap(#[n(0)] Id, #[n(1)] Box<Signed<Vault>>), // ()
+    #[n(34)]
+    Remember(#[n(0)] Box<Signed<Remember>>), // Access
     // Account recovery, sign-in and normal device sessions
     #[n(10)]
     StageGrants(#[n(0)] Id, #[n(1)] Vec<Part<Grant>>), // ()
@@ -201,6 +227,8 @@ pub enum Call {
     #[n(8)]
     Update(#[n(0)] Box<Update>), // ()
     // Active devices
+    #[n(35)]
+    Kick(#[n(0)] Id), // ()
     #[n(11)]
     Profile(#[n(0)] Box<Signed<Profile>>), // ()
     #[n(12)]

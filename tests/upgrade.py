@@ -9,7 +9,7 @@ from scenarios import Device, secret
 def check(work, env, old, server, chat):
     legacy = [old / "chatd"]
     version = run([*legacy, "--version"], env=env).split()[-1]
-    if version in ("0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.4.1"):
+    if version in ("0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.4.1", "0.5.0"):
         return existing_accounts(work, env, old, server, chat)
     assert version == "0.1.0"
     run([*legacy, "migrate"], env=env)
@@ -53,7 +53,7 @@ def check(work, env, old, server, chat):
 
 
 def existing_accounts(work, env, old, server, chat):
-    """Index an existing profile and exchange ordinary messages with an older peer."""
+    """Keep existing devices and histories across a coordinated login upgrade."""
     from attachments import png
     from terminal import Terminal
     legacy = [old / "chatd"]
@@ -85,7 +85,9 @@ def existing_accounts(work, env, old, server, chat):
             term.until("PNG 640×400 · Unicode blocks")
             term.quit()
         current("send", room, "Same device")
+        peer("sync", success=False)
+        peer.command[0] = chat
         assert peer("history", room).endswith("Same device")
-        peer("send", room, "Old peer")
-        assert current("history", room).endswith("Old peer")
+        peer("send", room, "Upgraded peer")
+        assert current("history", room).endswith("Upgraded peer")
     print("PASS  original profile, identity, old encrypted image, offline history and bidirectional delivery", flush=True)

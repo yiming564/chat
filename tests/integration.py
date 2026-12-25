@@ -179,6 +179,7 @@ def main():
     parser.add_argument("--down-mbps", type=float, default=20)
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
+    parser.add_argument("--sessions", action="store_true", help="Check remembered sign-in, policy and live sign-out")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
     parser.add_argument("--interactions", action="store_true", help="Only test terminal messages, gestures and previews")
     parser.add_argument("--server-only", action="store_true")
@@ -197,7 +198,7 @@ def main():
         server = ["docker", "run", "--rm", "--network=host"]
         for key in ("CHAT_DATABASE_URL", "CHAT_LISTEN", "CHAT_VALKEY_URL", "CHAT_REGISTRATION",
                     "CHAT_SMTP_HOST", "CHAT_SMTP_PORT", "CHAT_SMTP_SECURITY", "CHAT_SMTP_FROM",
-                    "CHAT_MAX_ATTACHMENT_MIB"):
+                    "CHAT_MAX_ATTACHMENT_MIB", "CHAT_SESSION_DAYS"):
             server.extend(["-e", key])
         server.append(args.image)
     with tempfile.TemporaryDirectory(prefix="chat-test.") as root:
@@ -243,6 +244,10 @@ def main():
                 assert sql(env,"SELECT count(*) FROM messages") == "2"
                 print("PASS  2,000 recipients, two stored ciphertexts, one distribution, 4,000 inbox entries")
                 return
+            if args.sessions:
+                from sessions import check_sessions
+                check_sessions(work, env, server, args.bin_dir / "chat", url, restart)
+                return
             from scenarios import message_actions
             if args.actions:
                 message_actions(work, env, args.bin_dir / "chat", url)
@@ -271,6 +276,8 @@ def main():
                 if not args.terminal_only:
                     message_actions(work, env, args.bin_dir / "chat", url)
                     attachment_checks(work, env, args.bin_dir / "chat", url)
+                    from sessions import check_sessions
+                    check_sessions(work, env, server, args.bin_dir / "chat", url, restart)
             if args.tls or args.nginx_image:
                 from https import secure_checks
                 secure_checks(work, env, args.bin_dir / "chat", args.nginx_image)

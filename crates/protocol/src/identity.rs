@@ -66,6 +66,18 @@ pub struct Unlock {
     wrapping: Secret,
 }
 
+impl Unlock {
+    pub fn offline_key(&self, device: Id) -> Secret {
+        self.wrapping.derive("offline-history", device)
+    }
+
+    /// A fresh key per sign-in. This child cannot open the password slot.
+    pub fn resume_key(&self, device: Id) -> Secret {
+        let salt = ByteArray::from(random::<32>());
+        self.wrapping.derive("device-resume", (device, salt))
+    }
+}
+
 impl Kdf {
     pub fn fresh(account: Id) -> Self {
         Self {
@@ -109,22 +121,25 @@ pub struct PasswordSlot {
     #[n(1)]
     pub verifier: VerifyKey,
     #[n(2)]
-    wrapped: Sealed,
+    pub wrapped: Sealed,
 }
 
 impl PasswordSlot {
-    fn create(account: Id, password: &[u8], master: &Secret) -> Result<Self> {
+    fn create(account: Id, password: &[u8], master: &Secret) -> Result<(Self, Unlock)> {
         let kdf = Kdf::fresh(account);
         let unlock = kdf.derive(password)?;
         let verifier = unlock.proof.public()?;
         let wrapped = unlock
             .wrapping
             .seal(&tagged("master", (&kdf, &verifier)), master)?;
-        Ok(Self {
-            kdf,
-            verifier,
-            wrapped,
-        })
+        Ok((
+            Self {
+                kdf,
+                verifier,
+                wrapped,
+            },
+            unlock,
+        ))
     }
 
     pub fn open(&self, unlock: &Unlock) -> Result<Secret> {
@@ -153,12 +168,12 @@ impl Vault {
         password: &[u8],
         master: &Secret,
         root: &Root,
-    ) -> Result<Signed<Self>> {
-        let slot = PasswordSlot::create(identity.id, password, master)?;
+    ) -> Result<(Signed<Self>, Unlock)> {
+        let (slot, unlock) = PasswordSlot::create(identity.id, password, master)?;
         let encrypted_root = master
             .derive("root-data", &identity)
             .seal(&tagged("account-root", &identity), root)?;
-        Signed::new(
+        let vault = Signed::new(
             "vault",
             Self {
                 identity,
@@ -167,7 +182,8 @@ impl Vault {
                 revision: Id::new(),
             },
             &root.key,
-        )
+        )?;
+        Ok((vault, unlock))
     }
 
     pub fn root(&self, master: &Secret) -> Result<Root> {
@@ -185,14 +201,15 @@ impl Vault {
 }
 
 impl Signed<Vault> {
-    pub fn rewrap(&self, current: &Unlock, password: &[u8]) -> Result<(Self, Secret)> {
+    pub fn rewrap(&self, current: &Unlock, password: &[u8]) -> Result<(Self, Secret, Unlock)> {
         self.validate()?;
         let master = self.body.slot.open(current)?;
         let root = self.body.root(&master)?;
         let mut vault = self.body.clone();
-        vault.slot = PasswordSlot::create(vault.identity.id, password, &master)?;
+        let (slot, unlock) = PasswordSlot::create(vault.identity.id, password, &master)?;
+        vault.slot = slot;
         vault.revision = Id::new();
-        Ok((Signed::new("vault", vault, &root.key)?, master))
+        Ok((Signed::new("vault", vault, &root.key)?, master, unlock))
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -555,16 +572,17 @@ mod tests {
     fn password_slot_and_rewrap() -> Result<()> {
         let (identity, root) = Root::generate(Id::new(), "Alice")?;
         let master = Secret::random();
-        let vault = Vault::create(identity.clone(), b"one", &master, &root)?;
+        let (vault, unlock) = Vault::create(identity.clone(), b"one", &master, &root)?;
         vault.validate()?;
         let slot = &vault.body.slot;
         assert!(slot.open(&slot.kdf.derive(b"wrong")?).is_err());
-        let master = slot.open(&slot.kdf.derive(b"one")?)?;
-        let (changed, _) = vault.rewrap(&slot.kdf.derive(b"one")?, b"changed")?;
+        let master = slot.open(&unlock)?;
+        let (changed, _, next) = vault.rewrap(&unlock, b"changed")?;
         changed.validate()?;
         assert!(vault.rewrap(&slot.kdf.derive(b"bad")?, b"changed").is_err());
         let new_slot = &changed.body.slot;
         let new_master = new_slot.open(&new_slot.kdf.derive(b"changed")?)?;
+        assert!(new_slot.open(&next)?.0 == new_master.0);
         assert!(master.0 == new_master.0);
         changed.body.root(&new_master)?;
         let mut invalid = slot.kdf.clone();

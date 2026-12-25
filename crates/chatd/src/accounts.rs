@@ -84,27 +84,32 @@ impl App {
                 && next.body.slot.kdf != current.body.slot.kdf,
             conflict("account vault changed")
         );
-        let r = sqlx::query("UPDATE accounts SET vault=$1 WHERE id=$2 AND vault=$3")
+        let mut tx = self.db.begin().await?;
+        let r = sqlx::query("UPDATE accounts SET vault=$1,auth_epoch=uuidv7() WHERE id=$2 AND vault=$3 AND auth_epoch=$4")
             .bind(pack(next))
             .bind(session.user.uuid())
             .bind(pack(current))
-            .execute(&self.db)
+            .bind(session.generation.uuid())
+            .execute(&mut *tx)
             .await?;
         ensure!(r.rows_affected() == 1, conflict("account vault changed"));
+        crate::auth::remove_sessions(&mut tx, session.user, None).await?;
+        tx.commit().await?;
         self.wake([session.user]);
         Ok(())
     }
 
     pub async fn update_devices(&self, session: Session, change: Update) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        let vault: Vec<u8> =
-            sqlx::query_scalar("SELECT vault FROM accounts WHERE id=$1 FOR UPDATE")
+        let (vault, epoch): (Vec<u8>, Uuid) =
+            sqlx::query_as("SELECT vault,auth_epoch FROM accounts WHERE id=$1 FOR UPDATE")
                 .bind(session.user.uuid())
                 .fetch_one(&mut *tx)
                 .await?;
         if let Some(revision) = session.vault {
             ensure!(
-                revision == unpack::<Signed<Vault>>(&vault)?.body.revision,
+                epoch == session.generation.uuid()
+                    && revision == unpack::<Signed<Vault>>(&vault)?.body.revision,
                 unauthorized()
             );
         } else {
@@ -212,6 +217,8 @@ impl App {
         .execute(&mut **tx)
         .await?;
         sqlx::query("DELETE FROM prekeys WHERE device IN (SELECT id FROM devices WHERE account=$1 AND NOT active)")
+            .bind(account.uuid()).execute(&mut **tx).await?;
+        sqlx::query("DELETE FROM device_sessions WHERE device IN (SELECT id FROM devices WHERE account=$1 AND NOT active)")
             .bind(account.uuid()).execute(&mut **tx).await?;
         dir.log.push(record);
         Ok(())

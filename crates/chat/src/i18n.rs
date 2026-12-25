@@ -102,6 +102,12 @@ fn translate_error(s: &str) -> String {
             "密码已更改，请使用当前密码重新登录"
         }
         "password session expired" => "登录会话已过期",
+        "missing session envelope" => "缺少免密登录信封",
+        "password slot changed" | "account or password slot changed" => {
+            "账号或密码槽已变更，请重新登录"
+        }
+        "unknown device" => "找不到该设备",
+        "use lock on the current device" => "请使用锁定功能锁定本机",
         "set --dir for the device" => "请使用 --dir 指定本地存储目录",
         "input closed" => "输入已关闭",
         "logout cancelled" => "已取消登出",

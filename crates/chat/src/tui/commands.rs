@@ -150,12 +150,7 @@ commands![
         "Retry pending sends and retrieve messages",
         "重试待发消息并拉取新消息"
     ),
-    (
-        "/accounts",
-        "",
-        "Lock and choose an account",
-        "锁定并选择账号"
-    ),
+    ("/accounts", "", "Switch accounts", "切换账号"),
     (
         "/logout",
         "",
@@ -163,6 +158,13 @@ commands![
         "登出并移除此本机账号"
     ),
     ("/lock", "", "Lock the current account", "锁定当前账号"),
+    ("/devices", "", "List your devices", "查看自己的设备"),
+    (
+        "/kick",
+        "DEVICE",
+        "Require sign-in on another device",
+        "踢出另一台设备，下次需输入密码"
+    ),
     (
         "/help",
         "",
@@ -310,8 +312,8 @@ pub fn help() -> Vec<String> {
             "拖放本地文件，检查目标房间后再确认。",
         ),
         tr(
-            "F1 help · F2 lock · Esc close · Ctrl+U clear · Ctrl+D quit",
-            "F1 帮助 · F2 锁定 · Esc 关闭 · Ctrl+U 清空 · Ctrl+D 退出",
+            "F1 help · F2 accounts · Esc close · Ctrl+U clear · Ctrl+D quit",
+            "F1 帮助 · F2 账号 · Esc 关闭 · Ctrl+U 清空 · Ctrl+D 退出",
         ),
         tr(
             "//text Send a literal leading slash",

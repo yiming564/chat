@@ -29,7 +29,7 @@ pub enum Action {
     Command(&'static str),
     Send,
     Help,
-    Lock,
+    Accounts,
     Close,
     Confirm,
     Save,
@@ -400,7 +400,11 @@ impl Ui {
                     return false;
                 }
                 "/accounts" | "/lock" => {
-                    self.exit = super::Exit::Lock;
+                    self.exit = if self.editor.text.trim() == "/lock" {
+                        super::Exit::Lock
+                    } else {
+                        super::Exit::Switch
+                    };
                     return true;
                 }
                 "/help" => {
@@ -611,7 +615,7 @@ impl Ui {
             return true;
         }
         if key.code == KeyCode::F(2) {
-            self.exit = super::Exit::Lock;
+            self.exit = super::Exit::Switch;
             return true;
         }
         if self.panel.is_some() || self.reader.is_some() {
@@ -797,8 +801,8 @@ impl Ui {
                     Action::Update => self.update_prompt(),
                     Action::Send => return self.submit(false),
                     Action::Help => self.open(Panel::help()),
-                    Action::Lock => {
-                        self.exit = super::Exit::Lock;
+                    Action::Accounts => {
+                        self.exit = super::Exit::Switch;
                         return true;
                     }
                     Action::Close => self.close(),

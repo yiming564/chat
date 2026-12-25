@@ -48,6 +48,7 @@ fn colors() -> &'static crate::palette::Palette {
 }
 
 enum Exit {
+    Switch,
     Quit,
     Lock,
     Logout,
@@ -442,6 +443,7 @@ async fn interact(
         terminal.draw(|f| render::draw(f, &mut ui))?;
         let receipt = ui.arm_receipt();
         tokio::select! {
+            ()=api.ended()=>{ui.exit=Exit::Lock;break;}
             event=input.next()=>{
                 let exit = match event.transpose()? {
                     Some(Event::Key(key)) => ui.key(key),
@@ -536,7 +538,8 @@ pub async fn run(
                     match interact(&mut terminal, &mut input, client, display.clone(), &mut updates).await? {
                         Exit::Quit => break,
                         Exit::Logout => profile.logout(root)?,
-                        Exit::Lock => {}
+                        Exit::Lock => profile.lock(root)?,
+                        Exit::Switch => {}
                     }
                     first = false;
                 }

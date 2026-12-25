@@ -31,7 +31,6 @@ pub struct Checked {
     draft: Draft,
     head: Hash,
     roster: BTreeMap<Id, Hash>,
-    inline: bool,
     step: Lookup,
 }
 
@@ -233,7 +232,9 @@ impl Client {
         let head = room.head;
         let api = self.api.clone();
         Ok(async move {
-            let (roster, inline) = api.roster(draft.room, hash("roster", &heads), head).await?;
+            let roster: BTreeMap<Id, Hash> = api
+                .call(Call::Roster(draft.room, hash("roster", &heads), Some(head)))
+                .await?;
             ensure!(
                 roster.is_empty() || roster.keys().eq(heads.keys()),
                 "room recipients changed. Sync again"
@@ -243,7 +244,6 @@ impl Client {
                 draft,
                 head,
                 roster,
-                inline,
                 step: Lookup::Roster,
             })
         })
@@ -340,14 +340,7 @@ impl Client {
                 (sender, Some(sessions), parts)
             }
         };
-        self.seal(
-            checked.draft,
-            checked.head,
-            checked.inline,
-            sender,
-            sessions,
-            parts,
-        )?;
+        self.seal(checked.draft, checked.head, sender, sessions, parts)?;
         Ok(None)
     }
 
@@ -355,7 +348,6 @@ impl Client {
         &mut self,
         draft: Draft,
         head: Hash,
-        inline: bool,
         mut sender: Sender,
         sessions: Option<Ratchets>,
         parts: Vec<Part<Parcel>>,
@@ -396,7 +388,7 @@ impl Client {
             );
         }
         let transfer = attachment.and_then(|_| self.state.transfer.take());
-        let inline = (inline && !parts.is_empty() && parts.len() <= MAX_PAGE).then_some(true);
+        let inline = (!parts.is_empty() && parts.len() <= MAX_PAGE).then_some(true);
         self.state.pending = Some(Outbox {
             packet,
             sender,

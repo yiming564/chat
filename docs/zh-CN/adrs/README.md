@@ -13,13 +13,14 @@
 | [0003 — 混合密码套件与归档](0003-hybrid-messaging.md) | 0.1.0 | |
 | [0004 — 成员关系和投递](0004-membership-and-delivery.md) | 0.1.0 | |
 | [0005 — 服务端和终端技术栈](0005-service-and-terminal.md) | 0.1.0 | [0008](0008-terminal-interaction.md) |
-| [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 0.2.0 | |
+| [0006 — 邮箱注册和密码登录](0006-registration-and-login.md) | 0.2.0 | [0013](0013-online-unlock.md) |
 | [0007 — 加密附件](0007-encrypted-attachments.md) | 0.2.0 | |
 | [0008 — 终端本地化与图片协议协商](0008-terminal-interaction.md) | 0.2.0 | [0009](0009-original-reader.md) |
 | [0009 — 终端内的原件阅读器](0009-original-reader.md) | 0.3.0 | [0010](0010-message-actions.md) |
 | [0010 — 本地选区与加密消息引用](0010-message-actions.md) | 0.4.0 | [0011](0011-async-delivery.md) |
 | [0011 — 异步投递与已读回执](0011-async-delivery.md) | 0.5.0 | |
 | [0012 — 从 GitHub 更新客户端](0012-client-updates.md) | 0.5.0 | |
+| [0013 — 在线解锁与本机历史](0013-online-unlock.md) | 尚未发布 | |
 
 ## 记录决策
 

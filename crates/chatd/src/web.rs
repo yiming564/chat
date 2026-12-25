@@ -157,6 +157,7 @@ async fn dispatch(app: &App, headers: &HeaderMap, call: Call) -> Result<Vec<u8>>
             return Ok(pack(app.vault(s.user).await?));
         }
         Call::Rewrap(expected, next) => app.rewrap(s, expected, *next).await?,
+        Call::Remember(request) => return Ok(pack(app.remember(s, *request).await?)),
         Call::StageGrants(id, parts) => app.stage(s, id, &parts).await?,
         Call::Directory(cursors) => return Ok(pack(app.directories(s, cursors).await?)),
         Call::Grant(head) => return Ok(pack(app.grant(s, head).await?)),
@@ -172,6 +173,7 @@ async fn dispatch(app: &App, headers: &HeaderMap, call: Call) -> Result<Vec<u8>>
 async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
     let value = match call {
         Call::Profile(profile) => unit(app.profile(s, *profile).await?),
+        Call::Kick(device) => unit(app.kick(s, device).await?),
         Call::Lookup(name) => pack(app.lookup(&name).await?),
         Call::Profiles(ids) => pack(app.profiles(ids).await?),
         Call::Inventory => pack(app.inventory(s).await?),
@@ -263,7 +265,20 @@ async fn socket_loop(mut socket: WebSocket, app: App, token: Token) {
                 _=>break
             }
         };
-        if app.authorize(token).await.is_err() || socket.send(outbound).await.is_err() {
+        if let Err(error) = app.authorize(token).await {
+            // Losing a bearer to Valkey restart or normal expiry is recoverable.
+            // Only tell the client to lock when the device grant itself has ended.
+            if session.expires > now()
+                && error.is::<Failure>()
+                && session.check(&app).await.is_err_and(|e| e.is::<Failure>())
+            {
+                let _ = socket
+                    .send(Message::Binary(pack(Hint::SignedOut).into()))
+                    .await;
+            }
+            break;
+        }
+        if socket.send(outbound).await.is_err() {
             break;
         }
     }

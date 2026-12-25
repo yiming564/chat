@@ -5,6 +5,7 @@ pub use attachments::{FileKind, ORIGINAL_LIMIT, Original, Progress, StagedFile, 
 mod network;
 mod profiles;
 mod send;
+mod session;
 pub use send::{Checked, Draft, Publication};
 mod store;
 mod sync;
@@ -29,79 +30,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// Open locally, including when offline. A password changed elsewhere
-    /// requires fetching the newer slot once before the cache can unlock.
-    pub async fn open(dir: &Path, password: &[u8], ca: Option<&Path>) -> Result<Self> {
-        Self::unlock(dir, password, ca, true).await
-    }
-
-    /// An explicit offline read must not issue an account challenge, even after a failed unlock.
-    pub async fn open_offline(dir: &Path, password: &[u8], ca: Option<&Path>) -> Result<Self> {
-        Self::unlock(dir, password, ca, false).await
-    }
-
-    async fn unlock(
-        dir: &Path,
-        password: &[u8],
-        ca: Option<&Path>,
-        allow_refresh: bool,
-    ) -> Result<Self> {
-        let store = Store::lock(dir, false)?;
-        let (mut header, sealed) = store.load()?;
-        let transport = Transport::new(&header.server, ca)?;
-        let slot = &header.slot;
-        let mut newer = None;
-        let master = match slot.open(&slot.kdf.derive(password)?) {
-            Ok(master) => master,
-            Err(e) if !allow_refresh => {
-                return Err(e.context("could not unlock the local password slot"));
-            }
-            Err(_) => {
-                let (_, vault, unlock) = transport
-                    .unlock(&header.username, password)
-                    .await
-                    .context("unable to unlock this profile")?;
-                ensure!(
-                    vault.body.identity.id == slot.kdf.account,
-                    "account changed"
-                );
-                let master = vault.body.slot.open(&unlock)?;
-                newer = Some(vault.body);
-                master
-            }
-        };
-        let storage_key = local_key(&master, &header);
-        let mut state: State = storage_key.open(&tagged("local-state", &header), &sealed)?;
-        ensure!(state.keys.id == header.device, "profile mismatch");
-        let migrate = state.timeline.is_none();
-        if migrate {
-            store.index_legacy(&storage_key, &mut state)?;
-        }
-        let refresh = newer.is_some();
-        if let Some(vault) = newer {
-            ensure!(
-                state
-                    .contacts
-                    .get(&header.slot.kdf.account)
-                    .is_some_and(|c| c.directory.identity == vault.identity),
-                "account identity changed"
-            );
-            header.slot = vault.slot;
-        }
-        if migrate || refresh {
-            store.save(&header, &storage_key, &state)?;
-        }
-        let api = Api::device(transport, &state.keys, &header.slot.kdf);
-        Ok(Self {
-            api,
-            progress: tokio::sync::watch::channel(None).0,
-            store,
-            storage_key,
-            header,
-            state,
-        })
-    }
-
     fn save(&self) -> Result<()> {
         self.store
             .save(&self.header, &self.storage_key, &self.state)

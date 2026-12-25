@@ -17,21 +17,22 @@ impl Setup<'_> {
     fn finish(
         self,
         store: Store,
-        master: Secret,
-        slot: PasswordSlot,
+        master: &Secret,
+        kdf: Kdf,
+        unlock: &Unlock,
         mut state: State,
         contact: Contact,
     ) -> Result<Client> {
+        let storage_key = local_key(master, kdf.account, state.keys.id);
         let header = Header {
-            version: 1,
+            version: 2,
             server: self.transport.server().to_owned(),
             username: self.username.to_owned(),
             device: state.keys.id,
-            slot,
+            slot: store::LocalSlot::new(state.keys.id, kdf, unlock, &storage_key)?,
         };
         state.contacts.insert(header.slot.kdf.account, contact);
-        let storage_key = local_key(&master, &header);
-        let api = Api::device(self.transport, &state.keys, &header.slot.kdf);
+        let api = Api::offline(self.transport);
         let client = Client {
             api,
             progress: tokio::sync::watch::channel(None).0,
@@ -50,7 +51,7 @@ impl Setup<'_> {
         label(display)?;
         let (identity, root) = Root::generate(id, self.username)?;
         let master = Secret::random();
-        let vault = Vault::create(identity.clone(), self.password, &master, &root)?;
+        let (vault, unlock) = Vault::create(identity.clone(), self.password, &master, &root)?;
         let mut directory = Directory::new(identity);
         let (mut state, fallback) = new_device()?;
         let device = state.keys.device(self.device_name.clone())?;
@@ -79,7 +80,7 @@ impl Setup<'_> {
             grants,
             fallback: Some(fallback),
         };
-        let slot = vault.body.slot.clone();
+        let body = vault.body.clone();
         let request = Registration {
             proof: ticket.proof,
             vault,
@@ -89,17 +90,20 @@ impl Setup<'_> {
         self.transport
             .request::<()>(&Call::Register(Box::new(request)), None)
             .await?;
-        self.finish(
+        let mut client = self.finish(
             store,
-            master,
-            slot,
+            &master,
+            body.slot.kdf.clone(),
+            &unlock,
             state,
             Contact {
                 directory,
                 profile,
                 verified: true,
             },
-        )
+        )?;
+        client.remember_new(body, unlock, &master).await?;
+        Ok(client)
     }
 
     /// Sign a new device with the account root. Only explicit recovery
@@ -149,7 +153,10 @@ impl Setup<'_> {
         api.submit(Call::Update(Box::new(update))).await?;
         contact.directory.log.push(record);
         state.archives = contact.directory.history_keys(key)?;
-        self.finish(store, master, v.slot, state, contact)
+        let mut client =
+            self.finish(store, &master, v.slot.kdf.clone(), &unlock, state, contact)?;
+        client.remember(api, v, unlock, &master).await?;
+        Ok(client)
     }
 }
 
@@ -167,17 +174,12 @@ impl Client {
             vault.body.identity == self.me()?.directory.identity,
             "account identity changed"
         );
-        let (updated, _) = vault.rewrap(&unlock, next)?;
-        let slot = updated.body.slot.clone();
+        let (updated, master, unlock) = vault.rewrap(&unlock, next)?;
+        let body = updated.body.clone();
         api.submit(Call::Rewrap(vault.body.revision, Box::new(updated)))
             .await?;
-        self.header.slot = slot;
-        self.api = Api::device(
-            self.api.transport.clone(),
-            &self.state.keys,
-            &self.header.slot.kdf,
-        );
-        self.save()
+        self.store.forget()?;
+        self.remember_new(body, unlock, &master).await
     }
 
     pub async fn revoke(&mut self, id: Id) -> Result<()> {

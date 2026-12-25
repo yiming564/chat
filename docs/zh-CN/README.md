@@ -27,6 +27,7 @@
 - [消息操作与终端设计](plans/interaction.md)记录选择、加密引用、本地登出、Markdown 与主题。
 - [实现与测试审查](plans/review.md)记录问题、改进和保留的检查。
 - [消息延迟与已读回执](plans/latency.md)记录模拟公网测量和异步收发。
+- [本机登录、附件和个人资料](plans/local-sessions.md)记录登录策略、附件缓存和头像功能。
 
 ## 实施变更
 

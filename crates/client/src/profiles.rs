@@ -31,7 +31,7 @@ fn read_profile(dir: &Path) -> Result<ProfileInfo> {
     let mut decoder = Decoder::new(&data);
     ensure!(decoder.array()? == Some(2), "invalid profile");
     let header: Header = decoder.decode()?;
-    ensure!(header.version == 1, "unsupported profile version");
+    header.validate()?;
     username(&header.username)?;
     Ok(ProfileInfo {
         server: origin(&header.server)?.to_string(),
@@ -42,9 +42,9 @@ fn read_profile(dir: &Path) -> Result<ProfileInfo> {
 }
 
 impl ProfileInfo {
-    /// Local logout works offline. Do not follow a substituted directory or
-    /// remove a replacement login that appeared while confirmation was open.
-    pub fn logout(&self, root: &Path) -> Result<()> {
+    /// Do not follow a substituted directory or change a replacement login
+    /// that appeared while confirmation was open.
+    fn checked(&self, root: &Path) -> Result<Store> {
         let path = profile_path(root, &self.server, &self.username)?;
         ensure!(
             path == self.directory && fs::symlink_metadata(&path)?.is_dir(),
@@ -52,13 +52,26 @@ impl ProfileInfo {
         );
         let lock = Store::lock(&path, false)?;
         ensure!(read_profile(&path)? == *self, "profile changed");
+        Ok(lock)
+    }
+
+    pub fn remembered(&self) -> bool {
+        Store::remembered(&self.directory)
+    }
+
+    pub fn lock(&self, root: &Path) -> Result<()> {
+        self.checked(root)?.forget()
+    }
+
+    pub fn logout(&self, root: &Path) -> Result<()> {
+        let lock = self.checked(root)?;
         // Move the entire managed profile out of discovery before releasing
         // its lock. A concurrent new login gets a fresh directory.
         let accounts = root.join("accounts");
         let trash = tempfile::Builder::new()
             .prefix(".logout-")
             .tempdir_in(&accounts)?;
-        fs::rename(path, trash.path().join("profile"))?;
+        fs::rename(&self.directory, trash.path().join("profile"))?;
         drop(lock);
         trash.close()?;
         sync_dir(&accounts)?;

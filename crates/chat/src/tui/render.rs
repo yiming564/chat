@@ -111,7 +111,7 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         account.width() as u16,
         1,
     );
-    ui.controls.hit(rect, Action::Lock);
+    ui.controls.hit(rect, Action::Accounts);
     let badge = Rect::new(rect.right() + fill as u16, area.y, update.width() as u16, 1);
     if !update.is_empty() {
         ui.controls.hit(badge, Action::Update);
@@ -912,7 +912,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         for (label, action) in [
             (tr(" F1 help ", " F1 帮助 "), Action::Help),
             (tr(" ↑↓ rooms ", " ↑↓ 房间 "), Action::NextRoom),
-            (tr(" F2 accounts ", " F2 账号 "), Action::Lock),
+            (tr(" F2 accounts ", " F2 账号 "), Action::Accounts),
             (tr(" F3 preview ", " F3 预览 "), Action::Latest),
             (tr(" F4 images ", " F4 图片 "), Action::Images),
         ] {

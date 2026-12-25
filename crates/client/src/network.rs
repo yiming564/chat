@@ -7,17 +7,9 @@ use rustls::{
     crypto::aws_lc_rs,
     pki_types::{CertificateDer, pem::PemObject},
 };
-use std::{
-    fmt,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{fmt, path::Path, sync::Arc, time::Duration};
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{Mutex, mpsc, watch},
     time::{sleep, timeout},
 };
 use tokio_tungstenite::{
@@ -38,6 +30,12 @@ impl fmt::Display for HttpError {
     }
 }
 impl std::error::Error for HttpError {}
+
+pub(crate) fn unauthorized(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<HttpError>()
+        .is_some_and(|e| e.status == 401)
+}
 
 pub(crate) fn origin(server: &str) -> Result<Url> {
     let mut url = Url::parse(server)?;
@@ -198,7 +196,7 @@ impl Transport {
         unpack(&data)
     }
 
-    async fn challenge(&self, login: Login) -> Result<Challenge> {
+    pub(crate) async fn challenge(&self, login: Login) -> Result<Challenge> {
         let value: Challenge = self.request(&Call::Challenge(login.clone()), None).await?;
         ensure!(
             value.login == login
@@ -209,7 +207,7 @@ impl Transport {
         Ok(value)
     }
 
-    async fn prove(&self, challenge: Challenge, key: &SigningKey) -> Result<Access> {
+    pub(crate) async fn prove(&self, challenge: Challenge, key: &SigningKey) -> Result<Access> {
         let proof = Signed::new("login", challenge, key)?;
         self.request(&Call::Authenticate(Box::new(proof)), None)
             .await
@@ -225,16 +223,7 @@ impl Transport {
         let kdf = challenge.slot.clone().context("missing password slot")?;
         ensure!(challenge.account == kdf.account, "wrong account challenge");
         let unlock = kdf.derive(password)?;
-        let proof = self
-            .prove(challenge, &unlock.proof)
-            .await
-            .context("unable to unlock account")?;
-        let api = Api {
-            transport: self.clone(),
-            device: None,
-            access: Arc::new(Mutex::new(Some(proof))),
-            legacy: Arc::default(),
-        };
+        let api = self.password_session(challenge, &kdf, &unlock).await?;
         let vault: Signed<Vault> = api.call(Call::Vault).await?;
         vault.validate()?;
         ensure!(
@@ -245,14 +234,36 @@ impl Transport {
         );
         Ok((api, vault, unlock))
     }
+
+    pub(crate) async fn password_session(
+        &self,
+        challenge: Challenge,
+        kdf: &Kdf,
+        unlock: &Unlock,
+    ) -> Result<Api> {
+        ensure!(
+            challenge.account == kdf.account && challenge.slot.as_ref() == Some(kdf),
+            "password slot changed"
+        );
+        let proof = self
+            .prove(challenge, &unlock.proof)
+            .await
+            .context("unable to unlock account")?;
+        Ok(Api {
+            transport: self.clone(),
+            device: None,
+            access: Arc::new(Mutex::new(Some(proof))),
+            until: watch::channel(None).0,
+        })
+    }
 }
 
 #[derive(Clone)]
 pub struct Api {
     pub transport: Transport,
-    device: Option<(Id, SigningKey, Kdf)>,
+    device: Option<(Login, SigningKey, Kdf)>,
     access: Arc<Mutex<Option<Access>>>,
-    legacy: Arc<AtomicBool>,
+    until: watch::Sender<Option<u64>>,
 }
 
 pub enum Notification {
@@ -262,12 +273,47 @@ pub enum Notification {
 }
 
 impl Api {
-    pub fn device(transport: Transport, keys: &LocalKeys, slot: &Kdf) -> Self {
+    pub(crate) fn offline(transport: Transport) -> Self {
         Self {
             transport,
-            device: Some((keys.id, keys.key.clone(), slot.clone())),
+            device: None,
             access: Arc::default(),
-            legacy: Arc::default(),
+            until: watch::channel(None).0,
+        }
+    }
+
+    pub(crate) fn device(
+        transport: Transport,
+        keys: &LocalKeys,
+        slot: &Kdf,
+        selector: Token,
+        access: Access,
+    ) -> Self {
+        Self {
+            transport,
+            device: Some((
+                Login::Resume(keys.id, selector),
+                keys.key.clone(),
+                slot.clone(),
+            )),
+            until: watch::channel(access.until).0,
+            access: Arc::new(Mutex::new(Some(access))),
+        }
+    }
+
+    /// Trigger even on a disconnected terminal if the absolute deadline passes.
+    pub async fn ended(&self) {
+        let mut until = self.until.subscribe();
+        loop {
+            let deadline = *until.borrow_and_update();
+            if let Some(deadline) = deadline {
+                tokio::select! {
+                    _ = sleep(Duration::from_secs(deadline.saturating_sub(now()))) => return,
+                    _ = until.changed() => {}
+                }
+            } else {
+                let _ = until.changed().await;
+            }
         }
     }
 
@@ -279,14 +325,24 @@ impl Api {
         {
             return Ok(access.token);
         }
-        let (device, key, slot) = self.device.as_ref().context("password session expired")?;
-        let challenge = self.transport.challenge(Login::Device(*device)).await?;
-        ensure!(
-            challenge.account == slot.account && challenge.slot.as_ref() == Some(slot),
-            "password slot changed. Reopen this profile with the current account password"
-        );
-        let access = self.transport.prove(challenge, key).await?;
+        let (login, key, slot) = self.device.as_ref().context("password session expired")?;
+        let refresh = async {
+            let challenge = self.transport.challenge(login.clone()).await?;
+            ensure!(
+                challenge.account == slot.account && challenge.slot.as_ref() == Some(slot),
+                "password slot changed. Reopen this profile with the current account password"
+            );
+            self.transport.prove(challenge, key).await
+        }
+        .await;
+        if let Err(error) = &refresh
+            && unauthorized(error)
+        {
+            self.until.send_replace(Some(0));
+        }
+        let access = refresh?;
         let token = access.token;
+        self.until.send_replace(access.until);
         *cache = Some(access);
         Ok(token)
     }
@@ -294,11 +350,7 @@ impl Api {
     pub async fn call<T: for<'a> Decode<'a, ()> + Encode<()>>(&self, call: Call) -> Result<T> {
         let token = self.token(None).await?;
         match self.transport.request(&call, Some(token)).await {
-            Err(e)
-                if self.device.is_some()
-                    && e.downcast_ref::<HttpError>()
-                        .is_some_and(|e| e.status == 401) =>
-            {
+            Err(e) if self.device.is_some() && unauthorized(&e) => {
                 self.transport
                     .request(&call, Some(self.token(Some(token)).await?))
                     .await
@@ -309,88 +361,6 @@ impl Api {
 
     pub async fn submit(&self, call: Call) -> Result<()> {
         self.call(call).await
-    }
-
-    /// Only the legacy relay's exact decode failure permits a retry via
-    /// the original read-only operations. Never retry malformed responses,
-    /// authorization failures or mutating calls through this path.
-    async fn extended<T: for<'a> Decode<'a, ()> + Encode<()>>(
-        &self,
-        call: Call,
-    ) -> Result<Option<T>> {
-        if !self.legacy.load(Ordering::Relaxed) {
-            match self.call(call).await {
-                Err(e)
-                    if e.downcast_ref::<HttpError>().is_some_and(|err| {
-                        err.status == 400
-                            && err.message == "invalid request or unauthorized operation"
-                    }) =>
-                {
-                    self.legacy.store(true, Ordering::Relaxed)
-                }
-                result => return result.map(Some),
-            }
-        }
-        Ok(None)
-    }
-
-    pub(crate) async fn roster(
-        &self,
-        id: Id,
-        digest: Hash,
-        head: Hash,
-    ) -> Result<(std::collections::BTreeMap<Id, Hash>, bool)> {
-        if let Some(found) = self.extended(Call::Roster(id, digest, Some(head))).await? {
-            return Ok((found, true));
-        }
-        let verify_room = async {
-            let mut after = None;
-            loop {
-                let rows: Vec<RoomPage> = self.call(Call::Rooms(after)).await?;
-                if let Some(row) = rows.iter().find(|row| row.id == id) {
-                    ensure!(row.head == head, "room changed. Sync again");
-                    break;
-                }
-                let last = rows.last().context("unknown room")?.id;
-                ensure!(
-                    rows.len() == MAX_PAGE && after.is_none_or(|old| last > old),
-                    "unknown room"
-                );
-                after = Some(last);
-            }
-            Ok::<_, anyhow::Error>(())
-        };
-        let (found, ()) = tokio::try_join!(self.call(Call::Roster(id, digest, None)), verify_room)?;
-        Ok((found, false))
-    }
-
-    pub(crate) async fn sync_page(&self, cursor: u64, users: Vec<Id>) -> Result<SyncPage> {
-        if let Some(page) = self.extended(Call::Sync(cursor, users.clone())).await? {
-            return Ok(page);
-        }
-        let (inventory, rooms, profiles, deliveries) = tokio::try_join!(
-            self.call(Call::Inventory),
-            self.call(Call::Rooms(None)),
-            self.call(Call::Profiles(users)),
-            self.call::<Vec<Delivery>>(Call::Pull(cursor)),
-        )?;
-        // A legacy relay cuts pages at 3 MiB or MAX_PAGE. Below 1 MiB of
-        // content, even 128 signed envelopes and another maximal packet
-        // would still fit. Above it, conservatively fetch the next page.
-        let more = deliveries.len() == MAX_PAGE
-            || deliveries
-                .iter()
-                .map(|d| d.packet.body.content.data.len())
-                .sum::<usize>()
-                >= MAX_TEXT;
-        Ok(SyncPage {
-            inventory,
-            rooms,
-            profiles,
-            more,
-            initial: None,
-            deliveries,
-        })
     }
 
     async fn listen(&self, tx: &mpsc::Sender<Notification>) -> Result<()> {
@@ -433,7 +403,10 @@ impl Api {
         while let Some(message) = timeout(Duration::from_secs(60), socket.next()).await? {
             match message? {
                 Message::Binary(data) => {
-                    let _: Hint = unpack(&data)?;
+                    if matches!(unpack::<Hint>(&data)?, Hint::SignedOut) {
+                        self.until.send_replace(Some(0));
+                        return Ok(());
+                    }
                     if tx.is_closed() {
                         break;
                     }

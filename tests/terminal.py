@@ -233,6 +233,7 @@ def onboarding(work, env, chat, url):
     a = Device(work, env, chat, url, "interactive")
     password = a.password.read_text().strip()
     with contextlib.closing(Terminal(a, prompt=True, env=cn)) as term:
+        term.until("o o o")
         term.click("注册")
         assert "显示名称" not in term.until("邮箱")
         term.type("firstlogin@example.test\r\r")
@@ -251,6 +252,10 @@ def onboarding(work, env, chat, url):
         term.type("\x1bOQ")
         term.until("chat / 选择账号")
         term.click("@SunBird")
+        term.until("在线")
+        term.type("/lock\r")
+        term.until("chat / 选择账号")
+        term.click("@SunBird")
         term.until("账号密码")
         term.type("incorrect\r")
         term.until("无法解锁")
@@ -259,6 +264,14 @@ def onboarding(work, env, chat, url):
         term.quit()
 
     assert "林晓" in a("whoami")
+    with contextlib.closing(Terminal(a, prompt=True)) as term:
+        term.until("live")
+        term.type("/accounts\r")
+        term.until("Choose an account")
+        term.click(" Lock ")
+        term.click("@SunBird")
+        term.until("Account password")
+        term.quit()
     b = Device(work, env, chat, url, "another", a.password)
     with contextlib.closing(Terminal(b, prompt=True)) as term:
         term.until("Sign in")

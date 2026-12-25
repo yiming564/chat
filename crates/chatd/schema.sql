@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 -- Preserve v0.1.0 accounts and leave retired reservations inert. A new
 -- registration can reuse an unclaimed name without taking its old ID.
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS auth_epoch uuid NOT NULL DEFAULT uuidv7();
 CREATE UNIQUE INDEX IF NOT EXISTS active_usernames ON accounts(username) WHERE vault IS NOT NULL;
 ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_username_key;
 CREATE UNIQUE INDEX IF NOT EXISTS account_emails ON accounts(lower(email)) WHERE email IS NOT NULL;
@@ -38,6 +39,17 @@ CREATE TABLE IF NOT EXISTS devices (
     fallback_updated timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS devices_active ON devices(account) WHERE active;
+
+-- At most one independent online unlock per device. A replacement always
+-- gets a fresh ID so even previously issued HTTP tokens stop working.
+CREATE TABLE IF NOT EXISTS device_sessions (
+    id uuid PRIMARY KEY DEFAULT uuidv7() CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    device uuid NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+    selector_hash bytea NOT NULL CHECK (octet_length(selector_hash) = 64),
+    wrapped bytea NOT NULL,
+    signed_in_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz
+);
 
 CREATE TABLE IF NOT EXISTS prekeys (
     id uuid PRIMARY KEY CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),

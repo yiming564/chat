@@ -44,6 +44,12 @@ enum Command {
     Invite,
     /// List usernames and their verified registration addresses.
     Users,
+    /// Require a password again on all devices or one selected device.
+    Kick {
+        username: String,
+        #[arg(long)]
+        device: Option<Id>,
+    },
     /// Check readiness over the loopback HTTP endpoint.
     Health {
         #[arg(long, env = "CHAT_LISTEN", default_value = "127.0.0.1:7878")]
@@ -66,12 +72,16 @@ enum Command {
         /// Maximum size of one attachment in MiB.
         #[arg(long, env = "CHAT_MAX_ATTACHMENT_MIB", default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..=65536))]
         max_attachment_mib: u64,
+        /// Maximum days since password sign-in. Zero disables the deadline.
+        #[arg(long, env = "CHAT_SESSION_DAYS", default_value_t = 0, value_parser = clap::value_parser!(i32).range(0..=36500))]
+        session_days: i32,
     },
 }
 
 #[derive(Clone)]
 struct App {
     db: PgPool,
+    session_days: i32,
     settings: Settings,
     mail: Option<Arc<registration::Mailer>>,
     kv: ConnectionManager,
@@ -174,6 +184,7 @@ async fn main() -> Result<()> {
         Command::Health { .. } => unreachable!(),
         Command::Migrate => migrate(&db).await?,
         Command::Invite => registration::invite(&db).await?,
+        Command::Kick { username, device } => auth::admin_kick(&db, &username, device).await?,
         Command::Users => {
             let users: Vec<(String, Option<String>)> = sqlx::query_as(
                 "SELECT username,email FROM accounts WHERE vault IS NOT NULL ORDER BY username",
@@ -189,6 +200,7 @@ async fn main() -> Result<()> {
             valkey_url,
             registration,
             max_attachment_mib,
+            session_days,
         } => {
             let mail = registration::Mailer::from_env()?.map(Arc::new);
             if mail.is_none() {
@@ -200,19 +212,28 @@ async fn main() -> Result<()> {
                 max_attachment_bytes: max_attachment_mib * 1024 * 1024,
             };
             migrate(&db).await?;
+            // A stricter policy applies to existing sessions too. Restarting
+            // the service must never revive an expired grant or renew a login.
+            if session_days > 0 {
+                sqlx::query("UPDATE device_sessions SET expires_at=signed_in_at+$1::int*interval '24 hours'
+                    WHERE expires_at IS NULL OR expires_at > signed_in_at+$1::int*interval '24 hours'")
+                    .bind(session_days).execute(&db).await?;
+            }
+            sqlx::query("DELETE FROM device_sessions WHERE expires_at <= now()")
+                .execute(&db)
+                .await?;
             let kv = valkey(&valkey_url).await?;
             let (notify, _) = broadcast::channel(256);
-            web::serve(
-                App {
-                    db,
-                    kv,
-                    notify,
-                    settings,
-                    mail,
-                },
-                listen,
-            )
-            .await?;
+            let app = App {
+                db,
+                session_days,
+                kv,
+                notify,
+                settings,
+                mail,
+            };
+            tokio::spawn(auth::watch_kicks(app.clone()));
+            web::serve(app, listen).await?;
         }
     }
     Ok(())

@@ -6,7 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
@@ -178,7 +178,30 @@ impl State {
     }
 }
 
-/// Only non-secret routing information and the wrapped master are stored in clear.
+/// Preserve the field numbers of v1's PasswordSlot for authenticated migration.
+/// v2 omits the account verifier and wraps only this device's storage key.
+#[derive(Clone, Encode, Decode)]
+pub struct LocalSlot {
+    #[n(0)]
+    pub kdf: Kdf,
+    #[n(1)]
+    legacy_verifier: Option<VerifyKey>,
+    #[n(2)]
+    wrapped: Sealed,
+}
+
+impl LocalSlot {
+    pub fn new(device: Id, kdf: Kdf, unlock: &Unlock, storage: &Secret) -> Result<Self> {
+        let ad = tagged("offline-storage", (device, &kdf));
+        let wrapped = unlock.offline_key(device).seal(&ad, storage)?;
+        Ok(Self {
+            kdf,
+            legacy_verifier: None,
+            wrapped,
+        })
+    }
+}
+
 #[derive(Clone, Encode, Decode)]
 pub struct Header {
     #[n(0)]
@@ -190,7 +213,41 @@ pub struct Header {
     #[n(3)]
     pub device: Id,
     #[n(4)]
-    pub slot: PasswordSlot,
+    pub slot: LocalSlot,
+}
+
+impl Header {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            matches!(
+                (self.version, self.slot.legacy_verifier.is_some()),
+                (1, true) | (2, false)
+            ),
+            "unsupported profile version"
+        );
+        Ok(())
+    }
+
+    pub fn open_storage(&self, unlock: &Unlock) -> Result<Secret> {
+        let slot = &self.slot;
+        if let Some(verifier) = &slot.legacy_verifier {
+            let legacy = PasswordSlot {
+                kdf: slot.kdf.clone(),
+                verifier: verifier.clone(),
+                wrapped: slot.wrapped.clone(),
+            };
+            let master = legacy.open(unlock)?;
+            return Ok(local_key(&master, slot.kdf.account, self.device));
+        }
+        let ad = tagged("offline-storage", (self.device, &slot.kdf));
+        unlock.offline_key(self.device).open(&ad, &slot.wrapped)
+    }
+
+    pub fn set_offline(&mut self, kdf: Kdf, unlock: &Unlock, storage: &Secret) -> Result<()> {
+        self.slot = LocalSlot::new(self.device, kdf, unlock, storage)?;
+        self.version = 2;
+        Ok(())
+    }
 }
 
 #[derive(Encode, Decode)]
@@ -244,6 +301,42 @@ impl Store {
         &self.dir
     }
 
+    pub fn remembered(dir: &Path) -> bool {
+        let Ok(meta) = fs::symlink_metadata(dir.join("resume.key")) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return false;
+            }
+        }
+        meta.is_file() && meta.len() == 32
+    }
+
+    pub fn credential(&self) -> Result<Option<Secret>> {
+        if !Self::remembered(&self.dir) {
+            return Ok(None);
+        }
+        let mut key = Secret([0; 32]);
+        File::open(self.dir.join("resume.key"))?.read_exact(&mut key.0)?;
+        Ok(Some(key))
+    }
+
+    pub fn remember(&self, key: &Secret) -> Result<()> {
+        atomic(&self.dir.join("resume.key"), &key.0)
+    }
+
+    pub fn forget(&self) -> Result<()> {
+        match fs::remove_file(self.dir.join("resume.key")) {
+            Ok(()) => sync_dir(&self.dir)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    }
+
     fn path(&self) -> PathBuf {
         self.dir.join("device.vault")
     }
@@ -255,7 +348,7 @@ impl Store {
     pub fn load(&self) -> Result<(Header, Sealed)> {
         let record: FileData =
             unpack(&fs::read(self.path()).context("cannot read encrypted device")?)?;
-        ensure!(record.header.version == 1, "unsupported profile version");
+        record.header.validate()?;
         Ok((record.header, record.state))
     }
     pub fn index_legacy(&self, key: &Secret, state: &mut State) -> Result<()> {
@@ -298,8 +391,8 @@ impl Store {
     }
 }
 
-pub fn local_key(master: &Secret, header: &Header) -> Secret {
-    master.derive("device-storage", (header.slot.kdf.account, header.device))
+pub fn local_key(master: &Secret, account: Id, device: Id) -> Secret {
+    master.derive("device-storage", (account, device))
 }
 
 fn atomic(path: &Path, data: &[u8]) -> Result<()> {
