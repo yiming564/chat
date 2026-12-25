@@ -17,6 +17,16 @@ use tokio::sync::Mutex as Gate;
 const MIB: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
 
+// Windows needs write access on the handle to refresh its modification time.
+// A read-only copy is still usable even if the timestamp cannot be refreshed.
+fn open_entry(path: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    if let Ok(file) = File::options().read(true).write(true).open(path) {
+        return Ok(file);
+    }
+    File::open(path)
+}
+
 #[derive(Default)]
 pub struct CacheUsage {
     pub files: usize,
@@ -113,7 +123,7 @@ impl Cache {
         let path = self.path(id);
         let meta = fs::symlink_metadata(&path).ok()?;
         (meta.is_file() && meta.len() <= self.limit)
-            .then(|| File::open(path).ok())
+            .then(|| open_entry(&path).ok())
             .flatten()
     }
 
@@ -144,7 +154,7 @@ impl Cache {
         }
         let path = self.path(id);
         fs::rename(source, &path)?;
-        if let Ok(file) = File::open(path) {
+        if let Ok(file) = open_entry(&path) {
             let _ = file.set_modified(SystemTime::now());
         }
         self.scan(self.limit, false)?;
@@ -220,10 +230,7 @@ mod tests {
         };
         publish(a, None)?;
         publish(b, None)?;
-        File::options()
-            .write(true)
-            .open(cache.path(b))?
-            .set_modified(UNIX_EPOCH)?;
+        cache.open(b).unwrap().set_modified(UNIX_EPOCH)?;
         publish(c, None)?;
         assert!(cache.open(a).is_some() && cache.open(c).is_some());
         assert!(cache.open(b).is_none());
