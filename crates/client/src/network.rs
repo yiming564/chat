@@ -7,7 +7,15 @@ use rustls::{
     crypto::aws_lc_rs,
     pki_types::{CertificateDer, pem::PemObject},
 };
-use std::{fmt, path::Path, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     sync::{Mutex, mpsc},
     time::{sleep, timeout},
@@ -159,10 +167,16 @@ impl Transport {
                 .is_some_and(|v| v == MEDIA),
             "unexpected response type (HTTP {status})"
         );
-        let mut data = Vec::new();
+        let limit = if matches!(call, Call::Materials(_)) {
+            64 * 1024
+        } else {
+            MAX_FRAME
+        };
+        let mut data =
+            Vec::with_capacity(res.content_length().unwrap_or(0).min(limit as u64) as usize);
         while let Some(chunk) = res.chunk().await? {
             ensure!(
-                data.len() + chunk.len() <= MAX_FRAME,
+                data.len() + chunk.len() <= limit,
                 "reply exceeds maximum CBOR frame"
             );
             data.extend_from_slice(&chunk);
@@ -219,6 +233,7 @@ impl Transport {
             transport: self.clone(),
             device: None,
             access: Arc::new(Mutex::new(Some(proof))),
+            legacy: Arc::default(),
         };
         let vault: Signed<Vault> = api.call(Call::Vault).await?;
         vault.validate()?;
@@ -237,6 +252,7 @@ pub struct Api {
     pub transport: Transport,
     device: Option<(Id, SigningKey, Kdf)>,
     access: Arc<Mutex<Option<Access>>>,
+    legacy: Arc<AtomicBool>,
 }
 
 pub enum Notification {
@@ -251,6 +267,7 @@ impl Api {
             transport,
             device: Some((keys.id, keys.key.clone(), slot.clone())),
             access: Arc::default(),
+            legacy: Arc::default(),
         }
     }
 
@@ -292,6 +309,88 @@ impl Api {
 
     pub async fn submit(&self, call: Call) -> Result<()> {
         self.call(call).await
+    }
+
+    /// Only the legacy relay's exact decode failure permits a retry via
+    /// the original read-only operations. Never retry malformed responses,
+    /// authorization failures or mutating calls through this path.
+    async fn extended<T: for<'a> Decode<'a, ()> + Encode<()>>(
+        &self,
+        call: Call,
+    ) -> Result<Option<T>> {
+        if !self.legacy.load(Ordering::Relaxed) {
+            match self.call(call).await {
+                Err(e)
+                    if e.downcast_ref::<HttpError>().is_some_and(|err| {
+                        err.status == 400
+                            && err.message == "invalid request or unauthorized operation"
+                    }) =>
+                {
+                    self.legacy.store(true, Ordering::Relaxed)
+                }
+                result => return result.map(Some),
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn roster(
+        &self,
+        id: Id,
+        digest: Hash,
+        head: Hash,
+    ) -> Result<(std::collections::BTreeMap<Id, Hash>, bool)> {
+        if let Some(found) = self.extended(Call::Roster(id, digest, Some(head))).await? {
+            return Ok((found, true));
+        }
+        let verify_room = async {
+            let mut after = None;
+            loop {
+                let rows: Vec<RoomPage> = self.call(Call::Rooms(after)).await?;
+                if let Some(row) = rows.iter().find(|row| row.id == id) {
+                    ensure!(row.head == head, "room changed. Sync again");
+                    break;
+                }
+                let last = rows.last().context("unknown room")?.id;
+                ensure!(
+                    rows.len() == MAX_PAGE && after.is_none_or(|old| last > old),
+                    "unknown room"
+                );
+                after = Some(last);
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let (found, ()) = tokio::try_join!(self.call(Call::Roster(id, digest, None)), verify_room)?;
+        Ok((found, false))
+    }
+
+    pub(crate) async fn sync_page(&self, cursor: u64, users: Vec<Id>) -> Result<SyncPage> {
+        if let Some(page) = self.extended(Call::Sync(cursor, users.clone())).await? {
+            return Ok(page);
+        }
+        let (inventory, rooms, profiles, deliveries) = tokio::try_join!(
+            self.call(Call::Inventory),
+            self.call(Call::Rooms(None)),
+            self.call(Call::Profiles(users)),
+            self.call::<Vec<Delivery>>(Call::Pull(cursor)),
+        )?;
+        // A legacy relay cuts pages at 3 MiB or MAX_PAGE. Below 1 MiB of
+        // content, even 128 signed envelopes and another maximal packet
+        // would still fit. Above it, conservatively fetch the next page.
+        let more = deliveries.len() == MAX_PAGE
+            || deliveries
+                .iter()
+                .map(|d| d.packet.body.content.data.len())
+                .sum::<usize>()
+                >= MAX_TEXT;
+        Ok(SyncPage {
+            inventory,
+            rooms,
+            profiles,
+            more,
+            initial: None,
+            deliveries,
+        })
     }
 
     async fn listen(&self, tx: &mpsc::Sender<Notification>) -> Result<()> {

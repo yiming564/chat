@@ -66,7 +66,7 @@ def link(env):
                     control.lose_receipt = False
                     self.close_connection = True
                     return
-                if control.corrupt_pull and body.startswith(b"\x82\x15") and len(data) > 10:
+                if control.corrupt_pull and body.startswith((b"\x82\x15", b"\x82\x18\x21")) and len(data) > 10:
                     control.corrupt_pull = False
                     data = data[:-1] + bytes([data[-1] ^ 1])
                 self.send_response(response.status)
@@ -101,8 +101,13 @@ def delivery_checks(work, env, chat, owner):
         assert not control.lose_receipt
         assert "1 new messages" in writer("sync")
         assert len(control.posts) == 2 and control.posts[0] == control.posts[1]
-        assert owner("history", group).count("Unique comment") == 1
         assert sql(env, f"SELECT count(*) FROM messages WHERE room='{group}'") == "1"
+        assert owner("history", group).count("Unique comment") == 1
+        assert owner("history", group).count("Unique comment") == 1
+        # The first explicit read adds exactly one encrypted control. Neither
+        # repeated history nor a background sync can acknowledge that control.
+        assert "0 new messages" in writer("sync")
+        assert sql(env, f"SELECT count(*) FROM messages WHERE room='{group}'") == "2"
         owner("send", group, "Retry this delivery")
         control.corrupt_pull = True
         writer("sync", success=False)

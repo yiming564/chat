@@ -172,6 +172,12 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path("target/debug"))
     parser.add_argument("--upgrade-from", type=Path, help="Test upgrading a disposable service from earlier release binaries")
     parser.add_argument("--image", help="Run the relay from this Docker image")
+    parser.add_argument("--wan", action="store_true", help="Measure two real TUIs over shaped loopback links")
+    parser.add_argument("--wan-checks", action="store_true", help="Also exercise delayed RPCs, burst sends and receipts")
+    parser.add_argument("--rtt-ms", type=int, default=120)
+    parser.add_argument("--up-mbps", type=float, default=5)
+    parser.add_argument("--down-mbps", type=float, default=20)
+    parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
     parser.add_argument("--interactions", action="store_true", help="Only test terminal messages, gestures and previews")
@@ -212,6 +218,11 @@ def main():
                 hosted_unit(work, args.bin_dir / "chatd", args.bin_dir / "chat", env)
                 return
             url, relay = start(work, env, server, stack)
+
+            if args.wan or args.wan_checks:
+                from wan import benchmark
+                benchmark(work, env, args.bin_dir / "chat", args)
+                return
 
             def restart():
                 nonlocal relay

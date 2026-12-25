@@ -20,13 +20,23 @@ fn directory_heads(rows: Vec<(Uuid, Vec<u8>)>) -> Result<BTreeMap<Id, Hash>> {
 
 impl App {
     /// A cache hint only. Post still rechecks every head under the row locks.
-    pub async fn roster(&self, s: Session, room: Id, known: Hash) -> Result<BTreeMap<Id, Hash>> {
+    pub async fn roster(
+        &self,
+        s: Session,
+        room: Id,
+        known: Hash,
+        head: Option<Hash>,
+    ) -> Result<BTreeMap<Id, Hash>> {
         let state: Option<Vec<u8>> = sqlx::query_scalar("SELECT state FROM rooms WHERE id=$1")
             .bind(room.uuid())
             .fetch_optional(&self.db)
             .await?;
         let state: Room = unpack(&state.ok_or_else(missing)?)?;
         ensure!(state.can_send(s.user), unauthorized());
+        ensure!(
+            head.is_none_or(|h| h == state.head),
+            conflict("room changed. Sync again")
+        );
         let ids: Vec<_> = state.recipients().keys().map(|id| id.uuid()).collect();
         let rows = sqlx::query_as("SELECT id,head FROM accounts WHERE id=ANY($1)")
             .bind(&ids)
@@ -101,7 +111,12 @@ impl App {
         packet: Packet,
         initial: Option<Box<Certificate>>,
         attachment: Option<attachment::Uploaded>,
+        parts: Option<Vec<proof::Part<Parcel>>>,
     ) -> Result<()> {
+        ensure!(
+            parts.is_none() || initial.is_some(),
+            "unexpected distribution"
+        );
         let mut tx = self.db.begin().await?;
         let h = &packet.body.header;
         let first = initial.is_some();
@@ -152,6 +167,9 @@ impl App {
         if first {
             ensure!(h.index == 0, conflict("a new period must start at zero"));
             certificate.verify("period", &device.key)?;
+            if let Some(parts) = parts {
+                batches::insert(&mut tx, s.user, device.id, b.id, &parts).await?;
+            }
             commit_period(&mut tx, &room, &certificate, &heads, &recipients).await?;
         }
         let result = sqlx::query(
@@ -211,30 +229,37 @@ impl App {
         Ok(())
     }
 
-    pub async fn pull(&self, s: Session, after: u64) -> Result<Vec<Delivery>> {
+    pub async fn pull(&self, s: Session, after: u64) -> Result<(Vec<Delivery>, bool)> {
         // Leave room in the CBOR frame for delivery positions and envelopes.
-        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        // Look one row ahead before filtering by bytes. Even a short page
+        // can have a successor when messages approach the text size limit.
+        let rows: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
             "WITH page AS (
                SELECT d.position,m.packet FROM deliveries d JOIN messages m ON m.id=d.message
                WHERE d.account=$1 AND d.position>$2 ORDER BY d.position LIMIT $3
-             ) SELECT position,packet FROM (
-               SELECT position,packet,sum(octet_length(packet)) OVER (ORDER BY position) AS bytes FROM page
-             ) bounded WHERE bytes<=$4::bigint ORDER BY position",
+             ) SELECT position,packet,more FROM (
+               SELECT position,packet,lead(position) OVER w IS NOT NULL AS more,
+                      sum(octet_length(packet)) OVER w AS bytes FROM page WINDOW w AS (ORDER BY position)
+             ) bounded WHERE bytes<=$4::bigint ORDER BY position LIMIT $5",
         )
         .bind(s.user.uuid())
         .bind(i64::try_from(after)?)
-        .bind(MAX_PAGE as i64)
+        .bind((MAX_PAGE + 1) as i64)
         .bind((MAX_FRAME * 3 / 4) as i64)
+        .bind(MAX_PAGE as i64)
         .fetch_all(&self.db)
         .await?;
-        rows.into_iter()
-            .map(|(position, bytes)| {
+        let more = rows.last().is_some_and(|r| r.2);
+        let deliveries = rows
+            .into_iter()
+            .map(|(position, bytes, _)| {
                 Ok(Delivery {
                     position: position as u64,
                     packet: unpack(&bytes)?,
                 })
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        Ok((deliveries, more))
     }
 
     pub async fn materials(&self, s: Session, period: Id) -> Result<Materials> {

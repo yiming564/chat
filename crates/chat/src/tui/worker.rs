@@ -1,0 +1,413 @@
+//! Run network operations independently of local history navigation.
+//! Only this task commits verified state. One publication may be in flight
+//! per device so a retry always uses the exact persisted envelope.
+use super::{
+    files::{self, Upload},
+    session::{self, Completed, Focus, Job, Outcome, Reply, Summaries, Task, View},
+};
+use crate::i18n::{error, tr, trf};
+use anyhow::{Context, Result, bail, ensure};
+use chat_client::{Checked, Client, Draft, Publication, StagedFile, SyncBatch};
+use chat_protocol::Id;
+use std::collections::VecDeque;
+use tokio::{sync::mpsc, task::JoinSet};
+
+enum TransferStep {
+    Prepared(Box<StagedFile>),
+    Uploaded(Result<()>),
+    Saved(String),
+}
+
+#[derive(Default)]
+struct Transfers {
+    jobs: JoinSet<Result<TransferStep>>,
+    paths: Option<(Upload, Id, Option<u64>, usize)>,
+}
+
+impl Transfers {
+    fn save(&mut self, client: &Client, room: Id, line: &str) -> Result<()> {
+        ensure!(
+            self.jobs.is_empty(),
+            tr("Transfer in progress", "正在传输文件")
+        );
+        let usage = tr("Use /save N PATH", "请使用 /save N PATH");
+        let (pos, path) = line
+            .trim()
+            .split_once(' ')
+            .and_then(|(_, args)| args.trim().split_once(' '))
+            .context(usage)?;
+        let dest = files::destination(path)?;
+        let save = client.save_file(room, pos.parse().context(usage)?, dest.clone())?;
+        self.jobs.spawn(async move {
+            let n = save.await?;
+            Ok(TransferStep::Saved(trf!(
+                "Saved {n} bytes to {}",
+                "已保存 {n} 字节至 {}",
+                dest.display()
+            )))
+        });
+        Ok(())
+    }
+
+    fn next_file(&mut self, client: &Client) -> Result<()> {
+        let (files, room, reply, index) = self.paths.as_mut().context("missing upload")?;
+        let path = files.paths[*index].clone();
+        *index += 1;
+        let job = client.prepare_file(*room, path.clone(), files.kind, *reply)?;
+        self.jobs.spawn(async move {
+            match job.await {
+                Ok(file) => Ok(TransferStep::Prepared(Box::new(file))),
+                Err(e) => bail!("{} · {}", error(&e), path.display()),
+            }
+        });
+        Ok(())
+    }
+
+    fn resume(&mut self, client: &Client) -> bool {
+        if self.jobs.is_empty()
+            && let Some(job) = client.transfer()
+        {
+            self.jobs
+                .spawn(async move { Ok(TransferStep::Uploaded(job.await)) });
+            return true;
+        }
+        false
+    }
+
+    fn sent(&mut self, client: &Client) -> Result<Option<String>> {
+        let count = if let Some((files, _, _, index)) = &self.paths {
+            if *index < files.paths.len() {
+                self.next_file(client)?;
+                return Ok(None);
+            }
+            *index
+        } else {
+            1
+        };
+        self.paths = None;
+        Ok(Some(trf!(
+            "Sent {count} attachment(s)",
+            "已发送 {count} 个附件"
+        )))
+    }
+}
+
+enum Step {
+    Checked(Box<Checked>),
+    Posted(Publication),
+}
+
+#[derive(Default)]
+struct Writer {
+    steps: JoinSet<Result<Step>>,
+    operation: Option<Completed>,
+}
+
+impl Writer {
+    fn idle(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    fn begin(&mut self, client: &Client, draft: Draft, op: Completed) -> Result<()> {
+        let check = client.check_send(draft)?;
+        self.operation = Some(op);
+        self.steps
+            .spawn(async move { Ok(Step::Checked(Box::new(check.await?))) });
+        Ok(())
+    }
+
+    fn post(&mut self, client: &Client, resume: bool) -> Result<()> {
+        if resume {
+            self.operation = Some(Completed::Sync { more: false });
+        }
+        let send = client.publish(!resume).context("missing outbox")?;
+        self.steps
+            .spawn(async move { Ok(Step::Posted(send.await)) });
+        Ok(())
+    }
+
+    async fn advance(&mut self, client: &mut Client, step: Step) -> Result<bool> {
+        match step {
+            Step::Checked(checked) => {
+                client.stage_send(*checked).await?;
+                self.post(client, false)?;
+                Ok(false)
+            }
+            Step::Posted(result) => {
+                client.confirm(result)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+enum Event {
+    Job(Job),
+    Sync(Box<Result<SyncBatch>>),
+    Outgoing(Result<Step>),
+    Transfer(Result<TransferStep>),
+}
+
+pub async fn work(
+    mut client: Client,
+    mut focus: Focus,
+    mut cache: Summaries,
+    mut jobs: mpsc::Receiver<Job>,
+    replies: mpsc::Sender<Reply>,
+) -> Result<()> {
+    let mut pulls = JoinSet::new();
+    let mut writer = Writer::default();
+    let mut files = Transfers::default();
+    let mut waiting = VecDeque::new();
+    let mut echoes = Vec::new();
+    let mut refresh = false;
+    files.resume(&client);
+    loop {
+        let event = if writer.idle()
+            && let Some(job) = waiting.pop_front()
+        {
+            Event::Job(job)
+        } else {
+            tokio::select! {
+                job = jobs.recv() => match job {
+                    Some(job) => Event::Job(job),
+                    None => return Ok(()),
+                },
+                Some(batch) = pulls.join_next(), if writer.idle() || client.can_receive() => Event::Sync(Box::new(batch?)),
+                Some(step) = writer.steps.join_next() => Event::Outgoing(step?),
+                Some(step) = files.jobs.join_next(), if writer.idle() => Event::Transfer(step?),
+            }
+        };
+        let mut retry = None;
+        let mut capture = false;
+        let (kind, result) = match event {
+            Event::Job(job) => {
+                let room = || job.focus.room.context("choose an active room");
+                match job.task {
+                    Task::Sync(manual) => {
+                        if manual && writer.idle() {
+                            files.resume(&client);
+                        }
+                        if client.pending().is_some() && writer.idle() {
+                            writer.post(&client, true)?;
+                        } else {
+                            pulls.spawn(client.fetch_sync());
+                        }
+                        continue;
+                    }
+                    Task::Read => {
+                        focus = job.focus;
+                        capture = true;
+                        (Completed::Command, Ok(Outcome::default()))
+                    }
+                    Task::Save(line) => {
+                        match room().and_then(|id| files.save(&client, id, &line)) {
+                            Ok(()) => continue,
+                            Err(e) => {
+                                retry = Some(line);
+                                (Completed::Transfer, Err(e))
+                            }
+                        }
+                    }
+                    Task::Upload(upload) => {
+                        let start = room().and_then(|id| {
+                            ensure!(
+                                files.jobs.is_empty(),
+                                tr("Transfer in progress", "正在传输文件")
+                            );
+                            files.paths = Some((upload, id, job.reply_to, 0));
+                            files.next_file(&client)
+                        });
+                        match start {
+                            Ok(()) => continue,
+                            Err(e) => (Completed::Transfer, Err(e)),
+                        }
+                    }
+                    _ if !writer.idle() => {
+                        // Only operations which modify the sending device
+                        // wait. Pulls, local reads and transfers stay live.
+                        waiting.push_back(job);
+                        continue;
+                    }
+                    Task::Text(id, input) => {
+                        let text = input.strip_prefix('/').unwrap_or(&input);
+                        let start = room()
+                            .and_then(|room| Draft::text(room, id, text, job.reply_to))
+                            .and_then(|draft| writer.begin(&client, draft, Completed::Text(id)));
+                        match start {
+                            Ok(()) => {
+                                if focus.room == job.focus.room {
+                                    focus.skip = 0;
+                                }
+                                echoes.push(id);
+                                continue;
+                            }
+                            Err(e) => (Completed::Text(id), Err(e)),
+                        }
+                    }
+                    Task::Receipt(ids) => {
+                        let start =
+                            room()
+                                .and_then(|id| client.receipt(id, &ids))
+                                .and_then(|draft| {
+                                    draft
+                                        .map(|d| writer.begin(&client, d, Completed::Receipt))
+                                        .transpose()
+                                });
+                        match start {
+                            Ok(Some(())) => continue,
+                            result => {
+                                capture = true;
+                                (Completed::Receipt, result.map(|_| Outcome::default()))
+                            }
+                        }
+                    }
+                    Task::Input(text) => {
+                        let result = session::submit(&mut client, &mut focus, &text).await;
+                        if result.is_err() {
+                            retry = Some(text);
+                        }
+                        capture = true;
+                        refresh |= !pulls.is_empty();
+                        (Completed::Command, result)
+                    }
+                    Task::Recall(n) => {
+                        let start = room()
+                            .and_then(|room| client.recall_draft(room, n))
+                            .and_then(|draft| writer.begin(&client, draft, Completed::Recall(n)));
+                        match start {
+                            Ok(()) => continue,
+                            Err(e) => (Completed::Command, Err(e)),
+                        }
+                    }
+                }
+            }
+            Event::Sync(batch) => {
+                // An explicit command can advance the room while a read is
+                // outstanding. Never apply an old snapshot over that change.
+                if std::mem::take(&mut refresh) || !client.can_receive() {
+                    (
+                        Completed::Sync {
+                            more: client.pending().is_none(),
+                        },
+                        Ok(Outcome::default()),
+                    )
+                } else {
+                    let result = async { client.apply_sync((*batch)?).await }.await;
+                    match result {
+                        Ok(page) => {
+                            capture = page.changed;
+                            (Completed::Sync { more: page.more }, Ok(Outcome::default()))
+                        }
+                        Err(e) => {
+                            capture = true;
+                            (Completed::Sync { more: false }, Err(e))
+                        }
+                    }
+                }
+            }
+            Event::Outgoing(step) => {
+                let result = async { writer.advance(&mut client, step?).await }.await;
+                if matches!(result, Ok(false)) {
+                    continue;
+                }
+                let kind = writer.operation.take().context("missing operation")?;
+                if let Completed::Text(id) = kind
+                    && result.is_err()
+                    && client.pending() != Some(id)
+                {
+                    echoes.retain(|&msg| msg != id);
+                }
+                match kind {
+                    Completed::Sync { .. } if result.is_ok() => {
+                        pulls.spawn(client.fetch_sync());
+                        continue;
+                    }
+                    Completed::Transfer if result.is_ok() => match files.sent(&client) {
+                        Ok(None) => continue,
+                        Ok(notice) => (
+                            kind,
+                            Ok(Outcome {
+                                notice,
+                                panel: None,
+                            }),
+                        ),
+                        Err(e) => (kind, Err(e)),
+                    },
+                    Completed::Recall(n) if result.is_ok() => (
+                        kind,
+                        Ok(Outcome {
+                            notice: Some(trf!("Recalled #{n}", "已撤回 #{n}")),
+                            panel: None,
+                        }),
+                    ),
+                    _ => {
+                        capture = matches!(kind, Completed::Receipt) && result.is_ok();
+                        (kind, result.map(|_| Outcome::default()))
+                    }
+                }
+            }
+            Event::Transfer(step) => {
+                let result = (|| match step? {
+                    TransferStep::Saved(notice) => Ok(Some(notice)),
+                    TransferStep::Prepared(file) => {
+                        client.stage_file(*file)?;
+                        ensure!(files.resume(&client), "missing upload");
+                        Ok(None)
+                    }
+                    TransferStep::Uploaded(result) => {
+                        let draft = client.transfer_draft(result)?;
+                        writer.begin(&client, draft, Completed::Transfer)?;
+                        Ok(None)
+                    }
+                })();
+                match result {
+                    Ok(None) => continue,
+                    Ok(notice) => (
+                        Completed::Transfer,
+                        Ok(Outcome {
+                            notice,
+                            panel: None,
+                        }),
+                    ),
+                    Err(e) => {
+                        files.paths = None;
+                        (Completed::Transfer, Err(e))
+                    }
+                }
+            }
+        };
+        let view = capture.then(|| View::capture(&client, focus, &mut cache));
+        let mut confirmed = Vec::new();
+        if let Some(Ok(view)) = &view {
+            focus = view.focus;
+            echoes.retain(|&id| {
+                if client.position(id).is_some() {
+                    confirmed.push(id);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let pending = if writer.idle() {
+            client.pending()
+        } else {
+            None
+        };
+        if replies
+            .send(Reply {
+                view,
+                result,
+                retry,
+                kind,
+                confirmed,
+                pending,
+            })
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
+    }
+}

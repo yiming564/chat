@@ -79,7 +79,7 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
     };
     let busy = if ui.view.pending {
         tr("queued", "排队中")
-    } else if ui.busy {
+    } else if ui.syncing || ui.command_busy || ui.outbox.unsent() {
         tr("syncing", "同步中")
     } else {
         "E2EE"
@@ -409,6 +409,34 @@ fn message_line(m: &Message, n: usize, selected: Option<std::ops::Range<usize>>)
     line
 }
 
+fn echoes(f: &mut Frame<'_>, mut area: Rect, ui: &Ui) -> Rect {
+    use super::outgoing::Status;
+    if ui.scroll != 0 || ui.view.focus.skip != 0 {
+        return area;
+    }
+    for echo in ui
+        .outbox
+        .visible(ui.view.focus.room)
+        .take(usize::from(area.height.saturating_sub(1)))
+    {
+        area.height -= 1;
+        let row = Rect::new(area.x, area.bottom(), area.width, 1);
+        let (label, fg) = match echo.status {
+            Status::Sending => (tr("Sending…", "发送中…"), colors().muted),
+            Status::Queued => (tr("Queued", "排队中"), colors().muted),
+            Status::Uncertain => (tr("Pending · /sync", "待确认 · /sync"), colors().warning),
+            Status::Failed => (tr("Failed · /unsent", "失败 · /unsent"), colors().warning),
+            Status::Accepted => ("✓", colors().success),
+        };
+        let mut text = echo.reply.map_or_else(String::new, |n| format!("↪ #{n} "));
+        text.push_str(&echo.excerpt);
+        let available = usize::from(row.width).saturating_sub(label.width() + 1);
+        f.render_widget(Line::from(truncate(&text, available)), row);
+        f.render_widget(Line::from(label).fg(fg).right_aligned(), row);
+    }
+    area
+}
+
 fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
     let card = ui.view.selected();
     let available = usize::from(area.width.saturating_sub(6));
@@ -430,6 +458,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
     }
     let inner = frame.inner(area).inner(Margin::new(1, 0));
     f.render_widget(frame, area);
+    let inner = echoes(f, inner, ui);
     ui.height = inner.height as usize;
     ui.controls.timeline = Some(inner);
     if ui.view.messages.is_empty() {
@@ -438,7 +467,7 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
         empty(f, inner, ui);
         return;
     }
-    let width = inner.width.saturating_sub(7);
+    let width = inner.width.saturating_sub(9);
     ui.graphics.layout(
         &ui.view.messages,
         Size::new(width.min(42), inner.height.saturating_sub(2).min(9)),
@@ -557,11 +586,25 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
                 );
             }
             Segment::Text => {
+                if m.unread && !overlays {
+                    ui.visible.push(m.id);
+                }
                 for n in begin..stop {
                     let mut rect = row(n);
                     ui.controls.hit(rect, Action::Message(m.position, Some(n)));
                     if n == 0 {
                         let clock = Rect::new(rect.right() - 5, rect.y, 5, 1);
+                        if m.mine && !m.recalled {
+                            let status = if m.read {
+                                "✓✓".fg(colors().success)
+                            } else {
+                                "✓".fg(colors().muted)
+                            };
+                            f.render_widget(
+                                Line::from(status).right_aligned(),
+                                Rect::new(clock.x - 3, rect.y, 2, 1),
+                            );
+                        }
                         f.render_widget(
                             Paragraph::new(m.when.short.as_str()).fg(colors().muted),
                             clock,
@@ -892,6 +935,7 @@ fn footer(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
 
 pub fn draw(f: &mut Frame<'_>, ui: &mut Ui) {
     ui.controls.begin();
+    ui.visible.clear();
     let area = f.area();
     f.render_widget(
         Block::new().bg(colors().background).fg(colors().foreground),

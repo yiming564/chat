@@ -100,6 +100,9 @@ fn example() -> Ui {
                     &[super::people::Person::member("ren", "Ren")],
                 );
                 Message {
+                    id: Id::new(),
+                    read: true,
+                    unread: false,
                     heading: match who {
                         "ren" => "Ren",
                         "maya" => "Maya",

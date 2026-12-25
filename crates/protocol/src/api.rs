@@ -2,6 +2,7 @@
 //! The WebSocket at /v1/notify carries Hint values only.
 use crate::{ByteArray, Hash, Id, crypto::*, identity::*, message::*, proof::*, room::*};
 use minicbor::{Decode, Encode};
+use std::collections::BTreeMap;
 
 pub const RPC: &str = "/v1/rpc";
 pub const NOTIFY: &str = "/v1/notify";
@@ -137,6 +138,24 @@ pub struct RoomPage {
     pub head: Hash,
 }
 
+/// Independent reads bundled into one authenticated round trip. As with
+/// the individual calls, clients must verify all signed data and cursors.
+#[derive(Encode, Decode)]
+pub struct SyncPage {
+    #[n(0)]
+    pub inventory: Inventory,
+    #[n(1)]
+    pub rooms: Vec<RoomPage>,
+    #[n(2)]
+    pub profiles: BTreeMap<Id, u64>,
+    #[n(3)]
+    pub more: bool,
+    #[n(4)]
+    pub initial: Option<Materials>,
+    #[n(5)]
+    pub deliveries: Vec<Delivery>,
+}
+
 #[derive(Clone, Encode, Decode)]
 pub struct Fault {
     #[n(0)]
@@ -201,13 +220,17 @@ pub enum Call {
     #[n(19)]
     Stage(#[n(0)] Id, #[n(1)] Vec<Part<Parcel>>), // ()
     #[n(20)]
-    Post(#[n(0)] Box<Packet>, #[n(1)] Option<Box<Certificate>>), // ()
+    Post(
+        #[n(0)] Box<Packet>,
+        #[n(1)] Option<Box<Certificate>>,
+        #[n(2)] Option<Vec<Part<Parcel>>>,
+    ), // ()
     #[n(21)]
     Pull(#[n(0)] u64), // Vec<Delivery>
     #[n(22)]
     Materials(#[n(0)] Id), // Materials
     #[n(23)]
-    Roster(#[n(0)] Id, #[n(1)] Hash), // BTreeMap<Id, Hash>, empty on a match
+    Roster(#[n(0)] Id, #[n(1)] Hash, #[n(2)] Option<Hash>), // BTreeMap<Id, Hash>, empty on a match
     #[n(24)]
     Profiles(#[n(0)] Vec<Id>), // BTreeMap<Id, u64>
     #[n(29)]
@@ -225,5 +248,8 @@ pub enum Call {
         #[n(0)] Box<Packet>,
         #[n(1)] Option<Box<Certificate>>,
         #[n(2)] crate::attachment::Uploaded,
+        #[n(3)] Option<Vec<Part<Parcel>>>,
     ), // ()
+    #[n(33)]
+    Sync(#[n(0)] u64, #[n(1)] Vec<Id>), // SyncPage
 }

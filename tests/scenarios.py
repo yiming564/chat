@@ -225,23 +225,30 @@ def message_actions(work, env, chat, url):
     bo("accept", room)
     assert bo("history", room).startswith("1\t")
     bo("send", room, "--reply-to", "1", "Answer")
-    assert "↪ #2 @ActionAda Answer" in ada("history", room)
-    ada("recall", room, "3", success=False)
+    answer = ada("history", room).splitlines()[-1]
+    assert "↪ #2 @ActionAda Answer" in answer
+    reply_id = answer.split("\t")[0]
+    ada("recall", room, reply_id, success=False)
     ada("recall", private, "2", success=False)
     original = work / "example.txt"
     original.write_text("Attachment")
-    ada("send-file", room, original, "--reply-to", "3")
-    assert "↪ #2 @ActionBo" in bo("history", room)
-    bo("download", room, "3", work / "before-recall")
+    ada("send-file", room, original, "--reply-to", reply_id)
+    # Hidden receipts use inbox positions, which differ between accounts.
+    answer, upload = bo("history", room).splitlines()[-2:]
+    bo_reply = answer.split("\t")[0]
+    assert f"↪ #{bo_reply} @ActionBo" in upload
+    bo_file = upload.split("\t")[0]
+    bo("download", room, bo_file, work / "before-recall")
     assert (work / "before-recall").read_bytes() == original.read_bytes()
     ada("recall", room, "2")
     ada("recall", room, "2", success=False)
-    ada("recall", room, "4")
+    ada_file = ada("history", room, "--limit", "1").split("\t")[0]
+    ada("recall", room, ada_file)
     log = bo("history", room)
     assert "Original" not in log and "example.txt" not in log
     assert log.count("[recalled]") == 2 and len(log.splitlines()) == 3
     assert "↪ #1 @ActionAda Answer" in log
-    bo("download", room, "3", work / "after-recall", success=False)
+    bo("download", room, bo_file, work / "after-recall", success=False)
     assert not (work / "after-recall").exists()
     restored = Device(work, env, chat, url, "actions-new", bo.password)
     restored("login", "ActionBo")

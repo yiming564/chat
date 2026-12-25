@@ -162,6 +162,9 @@ fn translate_error(s: &str) -> String {
         "no invitation" => "没有待处理的邀请",
         "choose another member" => "请选择其他成员",
         "room changed"
+        | "room changed. Sync again"
+        | "room recipients changed. Sync again"
+        | "device list changed. Sync again"
         | "room, device roster or key period changed"
         | "device directory changed"
         | "device roster changed" => "房间或设备状态已变更，请同步后重试",
@@ -170,6 +173,14 @@ fn translate_error(s: &str) -> String {
         "text exceeds 1 MiB" => "文本超过 1 MiB 限制",
         "text must be 1 byte to 1 MiB" => "文本须为 1 字节到 1 MiB",
         "invalid attachment name" => "附件名称无效",
+        "room changed during upload" => "上传期间房间状态已改变，请检查成员后重新发送",
+        "upload pending. Sync to retry" => "附件等待上传，请同步后重试",
+        "message pending. Sync to retry the identical ciphertext" => {
+            "存在待发送消息，请同步以重试相同密文"
+        }
+        "invalid synchronization page" => "同步分页无效",
+        "invalid receipt size" | "receipt too large" => "已读回执大小无效",
+        "missing period materials" | "unsolicited period" => "发送周期密钥分发材料无效",
         "invalid image preview" => "图片预览无效",
         "cannot reopen the queued encrypted attachment" => "无法打开待发送的加密附件",
         "invalid encrypted file chunk"

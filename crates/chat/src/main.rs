@@ -506,6 +506,7 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             println!("{}", trf!("Verified @{username}", "已核验 @{username}"));
         }
         Command::Sync => {
+            c.resume_transfer().await?;
             let count = c.sync().await?;
             println!("{}", trf!("{count} new messages", "{count} 条新消息"));
         }
@@ -592,9 +593,10 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             if !offline {
                 c.sync().await?;
             }
-            for line in c.history(room, offset, limit)? {
+            let rows = c.history(room, offset, limit)?;
+            for line in &rows {
                 let reply = if line.reply_to.is_some() {
-                    c.quoted(&line)?.map_or_else(
+                    c.quoted(line)?.map_or_else(
                         || tr("↪ [unavailable] ", "↪ [不可见] ").into(),
                         |target| format!("↪ #{} {} ", target.position, c.handle(target.user)),
                     )
@@ -612,8 +614,22 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
                     }
                 );
             }
-            if offset == 0 && limit > 0 {
-                c.mark_read(room)?;
+            if offset == 0 && !rows.is_empty() {
+                if offline {
+                    c.mark_read(room)?;
+                } else {
+                    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+                    if let Err(e) = c.send_read(room, &ids).await {
+                        eprintln!(
+                            "{}",
+                            trf!(
+                                "Read receipt failed ({})",
+                                "已读回执发送失败（{}）",
+                                i18n::error(&e)
+                            )
+                        );
+                    }
+                }
             }
         }
         Command::Invite { room, username } => c.invite(room, &username).await?,

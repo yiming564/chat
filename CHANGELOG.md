@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### Added
+
+- The TUI immediately displays queued text. A single check means the relay accepted the message. A double check means another account read it, including any one other member in a group.
+- Focused, up-to-date TUI timelines and explicit online CLI history reads send encrypted read receipts by default. Receipts share the room's Sender Keys and stay out of history, previews and unread counts. Older clients may show an unsupported message. Hidden controls use inbox positions, so message numbers can have gaps.
+
+### Changed
+
+- Inbox reads, sends and transfers can overlap. Small first-message distributions travel with the signed packet. Larger distributions and downloads use bounded parallel requests. Existing relay calls are available for older installations.
+- Existing profiles upgrade in place. Older versions cannot reopen profiles containing new read state or pending transfers. Finish pending sends before switching versions.
+
 ## 0.4.1 - 2026-12-24
 
 ### Added

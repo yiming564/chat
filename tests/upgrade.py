@@ -9,7 +9,7 @@ from scenarios import Device, secret
 def check(work, env, old, server, chat):
     legacy = [old / "chatd"]
     version = run([*legacy, "--version"], env=env).split()[-1]
-    if version in ("0.2.0", "0.3.0", "0.3.1"):
+    if version in ("0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.4.1"):
         return existing_accounts(work, env, old, server, chat)
     assert version == "0.1.0"
     run([*legacy, "migrate"], env=env)

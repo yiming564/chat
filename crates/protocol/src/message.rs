@@ -129,6 +129,7 @@ pub type Packet = Signed<Encrypted>;
 pub const TEXT: u16 = 1;
 pub const REPLY: u16 = 4;
 pub const RECALL: u16 = 5;
+pub const READ: u16 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Content {
@@ -177,6 +178,35 @@ impl Content {
             .transpose()
     }
 
+    /// Account inbox positions are private and differ between members.
+    /// Explicit references also avoid acknowledging gaps across a rejoin.
+    pub fn read(ids: &[Id]) -> Result<Self> {
+        ensure!(
+            (1..=crate::MAX_PAGE).contains(&ids.len()),
+            "invalid receipt size"
+        );
+        Ok(Self {
+            r#type: READ,
+            body: crate::pack(ids).into(),
+        })
+    }
+
+    pub fn read_targets(&self) -> Result<Option<Vec<Id>>> {
+        if self.r#type != READ {
+            return Ok(None);
+        }
+        ensure!(
+            self.body.len() <= 3 + 17 * crate::MAX_PAGE,
+            "receipt too large"
+        );
+        let targets: Vec<Id> = crate::unpack(&self.body)?;
+        ensure!(
+            (1..=crate::MAX_PAGE).contains(&targets.len()),
+            "invalid receipt size"
+        );
+        Ok(Some(targets))
+    }
+
     fn reply(&self) -> Result<Option<(Id, Self)>> {
         if self.r#type != REPLY {
             return Ok(None);
@@ -203,6 +233,10 @@ impl Content {
         }
         ensure!(self.body.len() <= MAX_TEXT, "message is too large");
         match self.r#type {
+            READ => {
+                self.read_targets()?;
+                Ok("[read]".into())
+            }
             RECALL => {
                 self.recall_target()?;
                 Ok("[recalled]".into())

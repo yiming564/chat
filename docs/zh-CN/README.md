@@ -26,6 +26,7 @@
 - [原件预览与跨平台发布](plans/reader.md)记录附件阅读器和各平台程序包的进展。
 - [消息操作与终端设计](plans/interaction.md)记录选择、加密引用、本地登出、Markdown 与主题。
 - [实现与测试审查](plans/review.md)记录问题、改进和保留的检查。
+- [消息延迟与已读回执](plans/latency.md)记录模拟公网测量和异步收发。
 
 ## 实施变更
 

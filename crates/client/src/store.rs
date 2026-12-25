@@ -73,6 +73,26 @@ pub struct Outbox {
     pub parts: Vec<Part<Parcel>>,
     #[n(4)]
     pub attachment: Option<attachment::Uploaded>,
+    #[n(5)]
+    pub read_through: Option<u64>,
+    #[n(6)]
+    pub inline: Option<bool>,
+}
+
+/// Encrypted as part of the profile before uploading the first chunk.
+/// No sender chain index is reserved until the upload is complete.
+#[derive(Encode, Decode)]
+pub struct Transfer {
+    #[n(0)]
+    pub upload: attachment::Upload,
+    #[n(1)]
+    pub head: Hash,
+    #[n(2)]
+    pub reply: Option<u64>,
+    #[n(3)]
+    pub content: Content,
+    #[n(4)]
+    pub file: attachment::Uploaded,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -99,6 +119,9 @@ pub struct Timeline {
     pub positions: BTreeMap<Id, u64>,
     #[n(1)]
     pub recalled: BTreeSet<u64>,
+    /// Positions of our own messages read by another account.
+    #[n(2)]
+    pub read_by_peer: Option<BTreeSet<u64>>,
 }
 
 #[derive(Encode, Decode)]
@@ -130,6 +153,8 @@ pub struct State {
     // Absent in 0.3.x profiles where field 11 tracked every message ID.
     #[n(12)]
     pub timeline: Option<Timeline>,
+    #[n(13)]
+    pub transfer: Option<Transfer>,
 }
 
 impl State {
@@ -148,6 +173,7 @@ impl State {
             pending: None,
             controls: BTreeSet::new(),
             timeline: Some(Timeline::default()),
+            transfer: None,
         }
     }
 }

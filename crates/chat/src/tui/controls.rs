@@ -261,6 +261,10 @@ impl Ui {
     }
 
     fn attach(&mut self, upload: Upload, from_editor: bool) {
+        if self.transferring {
+            self.notice = Some(tr("Transfer in progress", "正在传输文件").into());
+            return;
+        }
         if !self.ready() {
             return;
         }
@@ -354,6 +358,19 @@ impl Ui {
         if self.editor.text.starts_with('/') {
             match text {
                 "/quit" => return true,
+                "/sync" => {
+                    self.editor = Editor::default();
+                    self.manual_sync = true;
+                    if !self.syncing {
+                        self.sync = true;
+                    }
+                    return false;
+                }
+                "/unsent" => {
+                    self.editor = Editor::default();
+                    self.recover();
+                    return false;
+                }
                 "/images" => {
                     self.editor = Editor::default();
                     self.images();
@@ -456,9 +473,42 @@ impl Ui {
         if !self.ready() {
             return false;
         }
+        if !self.editor.text.starts_with('/') || self.editor.text.starts_with("//") {
+            let Some(room) = self.view.focus.room else {
+                self.error = Some(
+                    tr(
+                        "Open a room first with /dm @USER or /group NAME",
+                        "请先使用 /dm @用户 或 /group 群名 打开房间",
+                    )
+                    .into(),
+                );
+                return false;
+            };
+            if let Err(e) = self.outbox.push(room, &self.editor.text, self.reply_to) {
+                self.error = Some(error(&e));
+                return false;
+            }
+            self.reply_to = None;
+            self.scroll = 0;
+            self.editor = Editor::default();
+            self.controls.reset();
+            return false;
+        }
+        let save = self.editor.text.trim_end().starts_with("/save ");
+        if save && self.transferring {
+            self.notice = Some(tr("Transfer in progress", "正在传输文件").into());
+            return false;
+        }
         let input = self.editor.take();
         self.controls.reset();
-        self.schedule(self.view.focus, Task::Input(input));
+        self.schedule(
+            self.view.focus,
+            if save {
+                Task::Save(input)
+            } else {
+                Task::Input(input)
+            },
+        );
         false
     }
 

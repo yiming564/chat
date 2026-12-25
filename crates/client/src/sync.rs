@@ -3,11 +3,180 @@ use crate::account::refresh;
 use chat_protocol::{api::*, message::*, proof::Part, ratchet::*};
 use std::collections::BTreeSet;
 
+use futures_util::{StreamExt, TryStreamExt, stream};
+
+/// A read-only network result. Only the owner of the profile can commit it.
+pub struct SyncBatch {
+    cursor: u64,
+    page: SyncPage,
+    profiles: BTreeSet<Id>,
+    updates: Vec<Id>,
+    materials: BTreeMap<Id, Materials>,
+}
+
+pub struct Synced {
+    pub more: bool,
+    pub changed: bool,
+    pub received: usize,
+}
+
 impl Client {
     pub async fn sync(&mut self) -> Result<usize> {
         self.flush().await?;
-        let before = self.state.cursor;
-        let inventory: Inventory = self.api.call(Call::Inventory).await?;
+        let mut count = 0;
+        loop {
+            let batch = self.fetch_sync().await?;
+            let result = self.apply_sync(batch).await?;
+            count += result.received;
+            if !result.more {
+                return Ok(count);
+            }
+        }
+    }
+
+    fn visible_contacts(&self) -> BTreeSet<Id> {
+        let mut visible = BTreeSet::from([self.user()]);
+        for view in self
+            .rooms()
+            .values()
+            .filter(|view| view.room.kind == RoomType::Direct && !view.room.closed)
+        {
+            visible.extend(view.room.recipients().keys().copied());
+        }
+        visible
+    }
+
+    /// No borrow of the profile survives this call. In particular, a slow
+    /// inbox request cannot monopolize the sending ratchet or history.
+    pub fn fetch_sync(&self) -> impl Future<Output = Result<SyncBatch>> + Send + 'static {
+        let api = self.api.clone();
+        let cursor = self.state.cursor;
+        let mut users = self.visible_contacts();
+        let mut known = BTreeSet::new();
+        for (&period, receiver) in &self.state.receivers {
+            known.insert(period);
+            if users.len() < MAX_PAGE {
+                users.insert(receiver.certificate.body.binding.actor.user);
+            }
+        }
+        // Cover first speakers in small groups without fetching every
+        // profile in large rooms or adding a second round trip.
+        for view in self
+            .rooms()
+            .values()
+            .filter(|v| !v.room.closed && v.room.members.len() <= 16)
+        {
+            let remaining = MAX_PAGE.saturating_sub(users.len());
+            if remaining == 0 {
+                break;
+            }
+            users.extend(view.room.members.keys().copied().take(remaining));
+        }
+        let serials: BTreeMap<_, _> = users
+            .into_iter()
+            .take(MAX_PAGE)
+            .filter_map(|id| {
+                self.contacts()
+                    .get(&id)
+                    .map(|c| (id, c.profile.body.serial))
+            })
+            .collect();
+        async move {
+            let mut page = api
+                .sync_page(cursor, serials.keys().copied().collect())
+                .await?;
+            ensure!(
+                page.rooms.len() <= MAX_PAGE
+                    && page.deliveries.len() <= MAX_PAGE
+                    && (!page.more || !page.deliveries.is_empty()),
+                "invalid synchronization page"
+            );
+            let updates = check_profiles(&serials, &page.profiles)?;
+            let mut missing = vec![];
+            let mut materials = BTreeMap::new();
+            if let Some(initial) = page.initial.take() {
+                let period = initial.certificate.body.binding.id;
+                ensure!(
+                    page.deliveries
+                        .iter()
+                        .any(|row| row.packet.body.header.period == period
+                            && row.packet.body.header.index == 0),
+                    "unsolicited period"
+                );
+                known.insert(period);
+                materials.insert(period, initial);
+            }
+            for (i, delivery) in page.deliveries.iter().enumerate() {
+                ensure!(
+                    cursor.checked_add(i as u64 + 1) == Some(delivery.position),
+                    "non-contiguous inbox"
+                );
+                let id = delivery.packet.body.header.period;
+                if known.insert(id) {
+                    missing.push(id);
+                }
+            }
+            // Network reads may finish in any order. Authentication and
+            // ratchet updates below always follow the delivery cursor.
+            let additional: Vec<_> = stream::iter(missing).map(|id| {
+                let api = &api;
+                async move { Ok::<_, anyhow::Error>((id, api.call(Call::Materials(id)).await?)) }
+            }).buffer_unordered(4).try_collect().await?;
+            materials.extend(additional);
+            Ok(SyncBatch {
+                cursor,
+                page,
+                profiles: serials.into_keys().collect(),
+                updates,
+                materials,
+            })
+        }
+    }
+
+    pub async fn apply_sync(&mut self, batch: SyncBatch) -> Result<Synced> {
+        let SyncBatch {
+            cursor,
+            page,
+            profiles,
+            mut updates,
+            mut materials,
+        } = batch;
+        ensure!(
+            self.can_receive(),
+            "resolve the outbox before committing deliveries"
+        );
+        if cursor != self.state.cursor {
+            return Ok(Synced {
+                more: true,
+                changed: false,
+                received: 0,
+            });
+        }
+        let mut changed = self.apply_inventory(page.inventory).await?;
+        changed |= self.apply_rooms(Some(page.rooms)).await?;
+        let mut visible = self.visible_contacts();
+        let mut received = 0;
+        if !page.deliveries.is_empty() {
+            for delivery in page.deliveries {
+                let period = delivery.packet.body.header.period;
+                let (author, shown) = self.receive(delivery, materials.remove(&period)).await?;
+                visible.insert(author);
+                received += usize::from(shown);
+            }
+            self.save()?;
+            changed = true;
+        }
+        visible.retain(|id| !profiles.contains(id));
+        updates.retain(|id| self.contacts()[id].profile.body.serial < page.profiles[id]);
+        changed |= self.refresh_profiles(visible, updates).await?;
+        Ok(Synced {
+            more: page.more,
+            changed,
+            received,
+        })
+    }
+
+    async fn apply_inventory(&mut self, inventory: Inventory) -> Result<bool> {
         let me = self.user();
         let mut changed = false;
         if inventory.head != self.me()?.directory.head()? {
@@ -49,54 +218,31 @@ impl Client {
             self.save()?;
             self.api.submit(Call::Refill(upload)).await?;
         }
-        self.refresh_rooms().await?;
-        let mut visible = BTreeSet::from([self.user()]);
-        for view in self
-            .rooms()
-            .values()
-            .filter(|view| view.room.kind == RoomType::Direct && !view.room.closed)
-        {
-            visible.extend(view.room.recipients().keys().copied());
-        }
-        loop {
-            let deliveries: Vec<Delivery> = self.api.call(Call::Pull(self.state.cursor)).await?;
-            if deliveries.is_empty() {
-                break;
-            }
-            for delivery in deliveries {
-                // Refresh speakers in busy groups without querying every member on each tick.
-                visible.insert(self.receive(delivery).await?);
-            }
-            self.save()?;
-        }
-        self.refresh_profiles(visible).await?;
-        Ok((self.state.cursor - before) as usize)
+        Ok(changed)
     }
 
     /// Profile serials are just hints. Changed names are accepted only with
     /// a valid signature linked to the locally pinned device directory.
-    async fn refresh_profiles(&mut self, users: BTreeSet<Id>) -> Result<()> {
+    async fn refresh_profiles(
+        &mut self,
+        users: BTreeSet<Id>,
+        mut changed: Vec<Id>,
+    ) -> Result<bool> {
         let ids: Vec<_> = users.into_iter().collect();
-        let mut changed = vec![];
         for batch in ids.chunks(MAX_PAGE) {
-            let found: BTreeMap<Id, u64> = self.api.call(Call::Profiles(batch.to_vec())).await?;
-            ensure!(
-                found.keys().copied().eq(batch.iter().copied()),
-                "unexpected profile list"
-            );
-            for (id, serial) in found {
-                let old = self.contact(id)?.profile.body.serial;
-                ensure!(serial >= old, "profile rolled back");
-                if serial > old {
-                    changed.push(id);
-                }
-            }
+            let serials = batch
+                .iter()
+                .map(|&id| Ok((id, self.contact(id)?.profile.body.serial)))
+                .collect::<Result<_>>()?;
+            let found = self.api.call(Call::Profiles(batch.to_vec())).await?;
+            changed.extend(check_profiles(&serials, &found)?);
         }
-        if !changed.is_empty() {
-            refresh(&self.api, &mut self.state.contacts, &changed).await?;
-            self.save()?;
+        if changed.is_empty() {
+            return Ok(false);
         }
-        Ok(())
+        refresh(&self.api, &mut self.state.contacts, &changed).await?;
+        self.save()?;
+        Ok(true)
     }
 
     pub async fn refresh_members(&mut self, id: Id) -> Result<()> {
@@ -108,14 +254,21 @@ impl Client {
             .chain(room.invitations.keys())
             .copied()
             .collect();
-        self.refresh_profiles(ids).await
+        self.refresh_profiles(ids, Vec::new()).await.map(|_| ())
     }
 
     pub(crate) async fn refresh_rooms(&mut self) -> Result<()> {
+        self.apply_rooms(None).await.map(|_| ())
+    }
+
+    async fn apply_rooms(&mut self, mut first: Option<Vec<RoomPage>>) -> Result<bool> {
         let mut after = None;
         let mut changed = false;
         loop {
-            let rows: Vec<RoomPage> = self.api.call(Call::Rooms(after)).await?;
+            let rows = match first.take() {
+                Some(rows) => rows,
+                None => self.api.call(Call::Rooms(after)).await?,
+            };
             for row in &rows {
                 ensure!(
                     after.is_none_or(|prev| row.id > prev),
@@ -203,7 +356,7 @@ impl Client {
         if changed {
             self.save()?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Replay only public, already authenticated events for a historical
@@ -225,7 +378,11 @@ impl Client {
         anyhow::bail!("room revision unavailable. Synchronize again")
     }
 
-    async fn receive(&mut self, delivery: Delivery) -> Result<Id> {
+    async fn receive(
+        &mut self,
+        delivery: Delivery,
+        materials: Option<Materials>,
+    ) -> Result<(Id, bool)> {
         ensure!(
             self.state.cursor.checked_add(1) == Some(delivery.position),
             "non-contiguous inbox"
@@ -241,7 +398,7 @@ impl Client {
         let mut receiver = if let Some(existing) = self.state.receivers.get(&period) {
             existing.clone()
         } else {
-            let materials: Materials = self.api.call(Call::Materials(period)).await?;
+            let materials = materials.context("missing period materials")?;
             let b = &materials.certificate.body.binding;
             ensure!(b.id == period, "wrong period certificate");
             let room = match self.historical_room(b.room, b.room_head) {
@@ -333,11 +490,35 @@ impl Client {
         }
         self.state.receivers.insert(period, receiver);
         self.state.cursor = line.position;
-        Ok(line.user)
+        Ok((line.user, !self.state.controls.contains(&line.id)))
     }
 
     fn record(&mut self, line: &Line) -> Result<()> {
-        if let Some(target) = line.content.recall_target()? {
+        if let Some(targets) = line.content.read_targets()? {
+            for id in targets {
+                // Only earlier, locally authenticated rows of this room count.
+                // Another device of ours can advance the local read cursor,
+                // but it can never supply the second check for our messages.
+                if let Some(pos) = self.position(id)
+                    && let Some(author) = self.sender(line.room, pos)
+                    && author != line.user
+                {
+                    if author == self.user() {
+                        self.state
+                            .timeline
+                            .get_or_insert_default()
+                            .read_by_peer
+                            .get_or_insert_default()
+                            .insert(pos);
+                    } else if line.user == self.user()
+                        && let Some(view) = self.state.rooms.get_mut(&line.room)
+                    {
+                        view.read = view.read.max(pos);
+                    }
+                }
+            }
+            self.state.controls.insert(line.id);
+        } else if let Some(target) = line.content.recall_target()? {
             // The author's identity comes from the verified period. Ignore
             // unavailable, cross-room or foreign targets without blocking sync.
             if let Some(position) = self.position(target)
@@ -422,4 +603,17 @@ impl Client {
         self.action(Some(room), Action::Invite(target)).await?;
         Ok(())
     }
+}
+
+fn check_profiles(known: &BTreeMap<Id, u64>, found: &BTreeMap<Id, u64>) -> Result<Vec<Id>> {
+    ensure!(known.keys().eq(found.keys()), "unexpected profile list");
+    let mut changed = Vec::new();
+    for (&id, &serial) in found {
+        let old = known[&id];
+        ensure!(serial >= old, "profile rolled back");
+        if serial > old {
+            changed.push(id);
+        }
+    }
+    Ok(changed)
 }

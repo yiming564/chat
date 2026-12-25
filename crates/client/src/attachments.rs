@@ -2,6 +2,7 @@
 //! source path. A retry can finish after the original file disappears.
 use super::*;
 use chat_protocol::{api::Call, attachment::*, message::Content};
+use futures_util::{StreamExt, stream};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::{
     fs::{self, File},
@@ -42,9 +43,14 @@ impl Drop for Reporter {
     }
 }
 
-pub(crate) struct Prepared {
+struct Prepared {
     pub temp: NamedTempFile,
     pub file: Uploaded,
+}
+
+pub struct StagedFile {
+    temp: NamedTempFile,
+    transfer: store::Transfer,
 }
 
 pub const ORIGINAL_LIMIT: u64 = 64 * 1024 * 1024;
@@ -198,27 +204,124 @@ impl Client {
         reply: Option<u64>,
     ) -> Result<Id> {
         self.sync().await?;
+        let file = self
+            .prepare_file(room, path.to_owned(), kind, reply)?
+            .await?;
+        self.stage_file(file)?;
+        self.resume_transfer().await?.context("missing upload")
+    }
+
+    pub fn prepare_file(
+        &self,
+        room: Id,
+        path: PathBuf,
+        kind: FileKind,
+        reply: Option<u64>,
+    ) -> Result<impl Future<Output = Result<StagedFile>> + Send + 'static> {
         ensure!(
-            self.room(room)?.can_send(self.user()),
-            "choose an active room"
+            self.state.transfer.is_none(),
+            "upload pending. Sync to retry"
         );
+        let current = self.room(room)?;
+        ensure!(current.can_send(self.user()), "choose an active room");
+        let head = current.head;
         let message = Id::new();
         let dir = self.store.directory().to_owned();
-        let path = path.to_owned();
-        let max = self
-            .api
-            .transport
-            .settings()
-            .await?
-            .max_attachment_bytes
-            .min(MAX_FILE);
+        let transport = self.api.transport.clone();
         let progress = Reporter(self.progress.clone());
-        let (content, prepared) = tokio::task::spawn_blocking(move || {
-            prepare(&path, &dir, room, message, kind, max, progress)
+        Ok(async move {
+            let max = transport
+                .settings()
+                .await?
+                .max_attachment_bytes
+                .min(MAX_FILE);
+            let (content, prepared) = tokio::task::spawn_blocking(move || {
+                prepare(&path, &dir, room, message, kind, max, progress)
+            })
+            .await??;
+            let file = prepared.file;
+            let upload = Upload {
+                room,
+                message,
+                size: file.size,
+            };
+            Ok(StagedFile {
+                temp: prepared.temp,
+                transfer: store::Transfer {
+                    upload,
+                    head,
+                    reply,
+                    content,
+                    file,
+                },
+            })
         })
-        .await??;
-        self.send_content(room, message, content, reply, Some(prepared))
-            .await
+    }
+
+    pub fn stage_file(&mut self, file: StagedFile) -> Result<()> {
+        let staged = file.transfer;
+        ensure!(
+            self.state.transfer.is_none(),
+            "upload pending. Sync to retry"
+        );
+        ensure!(
+            self.room(staged.upload.room)?.head == staged.head,
+            "room changed during upload"
+        );
+        let id = staged.upload.message;
+        file.temp.persist_noclobber(self.spool(id))?;
+        self.state.transfer = Some(staged);
+        if let Err(e) = crate::store::sync_dir(self.store.directory())
+            .map_err(anyhow::Error::from)
+            .and_then(|_| self.save())
+        {
+            self.state.transfer = None;
+            self.clear_spool(id);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn transfer(&self) -> Option<impl Future<Output = Result<()>> + Send + 'static> {
+        let file = self.state.transfer.as_ref()?.upload;
+        Some(self.upload(file))
+    }
+
+    pub async fn resume_transfer(&mut self) -> Result<Option<Id>> {
+        let Some(tasks) = self.transfer() else {
+            return Ok(None);
+        };
+        self.flush().await?;
+        let draft = self.transfer_draft(tasks.await)?;
+        self.send_draft(draft).await.map(Some)
+    }
+
+    pub fn transfer_draft(&mut self, result: Result<()>) -> Result<Draft> {
+        let staged = self.state.transfer.as_ref().context("missing upload")?;
+        let Upload { room, message, .. } = staged.upload;
+        let stale =
+            self.room(room)?.head != staged.head || staged.reply.is_some_and(|p| self.recalled(p));
+        let rejected = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<HttpError>())
+            .is_some_and(|e| matches!(e.status, 400 | 403 | 409));
+        if stale || rejected {
+            self.state.transfer = None;
+            self.save()?;
+            self.clear_spool(message);
+            result?;
+            anyhow::bail!("room changed during upload");
+        }
+        result.context("upload pending. Sync to retry")?;
+        Ok(Draft {
+            room,
+            message,
+            content: staged.content.clone(),
+            reply: staged.reply,
+            attachment: Some(staged.file),
+            read_through: None,
+        })
     }
 
     pub(crate) fn spool(&self, id: Id) -> PathBuf {
@@ -229,58 +332,74 @@ impl Client {
         let _ = fs::remove_file(self.spool(id));
     }
 
-    pub(crate) async fn upload(&self, file: Upload) -> Result<()> {
-        let first: u32 = self.api.call(Call::UploadStatus(file)).await?;
-        let count = file.count()?;
-        ensure!(first <= count, "unexpected upload cursor");
-        if first == count {
-            return Ok(());
-        }
+    pub(crate) fn upload(&self, file: Upload) -> impl Future<Output = Result<()>> + Send + 'static {
+        let api = self.api.clone();
         let progress = Reporter(self.progress.clone());
-        let mut input = File::open(self.spool(file.message))
-            .context("cannot reopen the queued encrypted attachment")?;
-        for index in 0..count {
-            let mut length = [0u8; 4];
-            input.read_exact(&mut length)?;
-            let n = u32::from_be_bytes(length);
-            ensure!(u64::from(n) <= CHUNK + 64, "invalid encrypted file chunk");
-            if index < first {
-                input.seek_relative(n.into())?;
-                continue;
+        let path = self.spool(file.message);
+        async move {
+            let first: u32 = api.call(Call::UploadStatus(file)).await?;
+            let count = file.count()?;
+            ensure!(first <= count, "unexpected upload cursor");
+            if first == count {
+                return Ok(());
             }
-            progress.report("Uploading", u64::from(index) * CHUNK, file.size);
-            let mut buf = vec![0u8; n as usize];
-            input.read_exact(&mut buf)?;
-            let part: Sealed = unpack(&buf)?;
-            file.check(index, &part)?;
-            self.api.submit(Call::PutChunk(file, index, part)).await?;
+            let mut input =
+                File::open(path).context("cannot reopen the queued encrypted attachment")?;
+            for index in 0..count {
+                let mut length = [0u8; 4];
+                input.read_exact(&mut length)?;
+                let n = u32::from_be_bytes(length);
+                ensure!(u64::from(n) <= CHUNK + 64, "invalid encrypted file chunk");
+                if index < first {
+                    input.seek_relative(n.into())?;
+                    continue;
+                }
+                progress.report("Uploading", u64::from(index) * CHUNK, file.size);
+                let mut buf = vec![0u8; n as usize];
+                input.read_exact(&mut buf)?;
+                let part: Sealed = unpack(&buf)?;
+                file.check(index, &part)?;
+                api.submit(Call::PutChunk(file, index, part)).await?;
+            }
+            Ok(())
         }
-        Ok(())
     }
 
     pub async fn download(&self, room: Id, position: u64, dest: &Path) -> Result<u64> {
+        self.save_file(room, position, dest.to_owned())?.await
+    }
+
+    pub fn save_file(
+        &self,
+        room: Id,
+        position: u64,
+        dest: PathBuf,
+    ) -> Result<impl Future<Output = Result<u64>> + Send + 'static> {
         let row = self.message(room, position)?;
         let original = Original::from_line(&row)?.context("select a file or image")?;
-        ensure!(
-            !dest.try_exists()?,
-            "destination exists. Choose a new filename"
-        );
-        let parent = dest
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut tmp = NamedTempFile::new_in(parent)?;
+        let api = self.api.clone();
         let progress = Reporter(self.progress.clone());
-        original
-            .stream(&self.api, &mut tmp, |bytes| {
-                progress.report("Downloading", bytes, original.size());
-            })
-            .await?;
-        tmp.as_file().sync_all()?;
-        tmp.persist_noclobber(dest)
-            .context("could not save without overwriting")?;
-        crate::store::sync_dir(parent)?;
-        Ok(original.size())
+        Ok(async move {
+            ensure!(
+                !dest.try_exists()?,
+                "destination exists. Choose a new filename"
+            );
+            let parent = dest
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut tmp = NamedTempFile::new_in(parent)?;
+            original
+                .stream(&api, &mut tmp, |bytes| {
+                    progress.report("Downloading", bytes, original.size());
+                })
+                .await?;
+            tmp.as_file().sync_all()?;
+            tmp.persist_noclobber(&dest)
+                .context("could not save without overwriting")?;
+            crate::store::sync_dir(parent)?;
+            Ok(original.size())
+        })
     }
 }
 
@@ -336,9 +455,13 @@ impl Original {
     ) -> Result<()> {
         let file = self.file;
         let mut hashes = Vec::new();
-        for index in 0..file.count()? {
-            progress(u64::from(index) * CHUNK);
-            let part: Sealed = api.call(Call::Download(file.message, index)).await?;
+        // Keep a bounded window in flight. Verify, hash and write in order.
+        let mut chunks = stream::iter(0..file.count()?)
+            .map(|index| api.call::<Sealed>(Call::Download(file.message, index)))
+            .buffered(3);
+        while let Some(result) = chunks.next().await {
+            let index = hashes.len() as u32;
+            let part = result?;
             hashes.push(sha(&pack(&part)));
             let plain = Zeroizing::new(Vec::<u8>::from(file.open(
                 index,
@@ -346,6 +469,7 @@ impl Original {
                 &part,
             )?));
             output.write_all(&plain)?;
+            progress((u64::from(index + 1) * CHUNK).min(file.size));
         }
         ensure!(
             file.digest(&hashes)? == self.attachment.file.digest,

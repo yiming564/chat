@@ -62,7 +62,13 @@ Type `5` contains the target UUID. Use the same Sender Key chain and authenticat
 
 The relay retains the original ciphertext, the recall event and any uploaded data. Already delivered copies may remain readable, including in the encrypted local cache. Older clients cannot enforce recalls. Upgrading a local profile indexes the authenticated history once and changes its encrypted state format. Do not reopen it with an older client.
 
+## Read receipts
+
+Encrypted type `6` holds a canonical CBOR array of 1 to 128 message UUIDs. Coalesce recently displayed incoming rows in a focused latest view. Never acknowledge a receipt or count it as a new message. Ignore unavailable references, other rooms, controls and the reader's own messages. Only a verified receipt by another account can mark an outgoing row read. A receipt by the local account advances its own read position. Store peer confirmations in the encrypted timeline and retain them across replay. The [delivery decision](../adrs/0011-async-delivery.md) explains group semantics and metadata.
+
 ## Receiving
+
+Device RPC `Sync` (33) returns inventory, a first room page, profile serials, an explicit delivery continuation flag, at most one initial period's materials, and one delivery page. The independent reads can race with changes. Check their signatures, pinned prefixes, room heads, material bindings and contiguous positions as for individual requests. Commit results in cursor order. A client talking to a 0.4.1 server can request the components separately. Roster (23) accepts an optional expected room head. Post (20) and PostAttachment (32) accept an optional final field with a single distribution page. Validate and commit inline parts inside the same transaction. Retry the identical packet and distribution after a missing reply.
 
 The TUI receives CBOR update hints over a WebSocket authenticated at upgrade. Keep tokens out of URLs. Close expired or revoked connections. Pull with HTTP after connection, reconnection and notifications. CLI commands only need HTTP. A missed hint must not lose a message or advance a cursor.
 

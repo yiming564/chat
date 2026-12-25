@@ -1,12 +1,14 @@
 //! Stateful client shared by the CLI and TUI.
 mod account;
 mod attachments;
-pub use attachments::{FileKind, ORIGINAL_LIMIT, Original, Progress, decode_image};
+pub use attachments::{FileKind, ORIGINAL_LIMIT, Original, Progress, StagedFile, decode_image};
 mod network;
 mod profiles;
 mod send;
+pub use send::{Checked, Draft, Publication};
 mod store;
 mod sync;
+pub use sync::{SyncBatch, Synced};
 
 use anyhow::{Context, Result, ensure};
 use chat_protocol::{crypto::*, identity::*, room::*, *};
@@ -184,7 +186,15 @@ impl Client {
             .is_some_and(|t| t.recalled.contains(&position))
     }
 
-    fn position(&self, id: Id) -> Option<u64> {
+    pub fn read_by_peer(&self, position: u64) -> bool {
+        self.state
+            .timeline
+            .as_ref()
+            .and_then(|t| t.read_by_peer.as_ref())
+            .is_some_and(|set| set.contains(&position))
+    }
+
+    pub fn position(&self, id: Id) -> Option<u64> {
         self.state.timeline.as_ref()?.positions.get(&id).copied()
     }
 

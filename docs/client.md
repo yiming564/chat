@@ -89,8 +89,17 @@ Type `/dm @ren` to open a private room. Send a first message immediately. The re
 | `/me`, `/profile Maya Chen` | Show your fingerprint or change your public name |
 | `/lookup @ren`, `/verify @ren FINGERPRINT` | Inspect a contact or verify the complete fingerprint |
 | `/sync` | Retry the stored outgoing envelope and refresh history |
+| `/unsent` | Restore a failed draft in this room for editing |
 
 Only the owner can invite, remove, rename, transfer or dissolve. The owner must transfer ownership before leaving. A group can have up to 2,000 accounts, including its owner. An outstanding invitation reserves a place. A new member cannot read earlier messages. A returning member keeps their old history and misses the time away.
+
+### Delivery and reading
+
+Text appears immediately in the room where you pressed Enter. Keep typing or switch rooms during sync, file transfers and delivery. The local queue holds up to 64 entries or 4 MiB. Queued drafts live in memory until encryption. A second quit can discard unsent drafts. A signed envelope is saved before publication. If the result is uncertain, use `/sync` to retry it without creating a second message.
+
+**✓** means the relay accepted a message. **✓✓** means at least one other account in the room reported reading it. Copies on your other devices do not count. The checks indicate client activity, not proof of human attention.
+
+Read receipts are on by default. The TUI combines visible incoming messages over half a second at the bottom of the focused timeline. Focus detection depends on terminal support. Online `chat history` at offset zero also sends a receipt for the displayed page, up to 128 recent messages. Background refresh, offline history and older pages send none. Receipts are encrypted room messages. They consume inbox positions but do not appear in history or unread counts. Use the displayed numbers when referencing messages.
 
 ### Terminal colors
 

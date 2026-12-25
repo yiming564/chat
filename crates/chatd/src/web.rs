@@ -181,16 +181,41 @@ async fn device(app: &App, s: Session, call: Call) -> Result<Vec<u8>> {
         Call::Events(id, after) => pack(app.events(s, id, after).await?),
         Call::ChangeRoom(event) => pack(app.change_room(s, *event).await?),
         Call::Stage(id, parts) => unit(app.stage(s, id, &parts).await?),
-        Call::Post(message, certificate) => unit(app.post(s, *message, certificate, None).await?),
+        Call::Post(message, certificate, parts) => {
+            unit(app.post(s, *message, certificate, None, parts).await?)
+        }
         Call::UploadStatus(file) => pack(app.upload_status(s, file).await?),
         Call::PutChunk(file, index, data) => unit(app.put_chunk(s, file, index, data).await?),
         Call::Download(message, index) => pack(app.download(s, message, index).await?),
-        Call::PostAttachment(message, certificate, file) => {
-            unit(app.post(s, *message, certificate, Some(file)).await?)
+        Call::PostAttachment(message, certificate, file, parts) => unit(
+            app.post(s, *message, certificate, Some(file), parts)
+                .await?,
+        ),
+        Call::Pull(after) => pack(app.pull(s, after).await?.0),
+        Call::Sync(after, ids) => {
+            let (inventory, rooms, profiles, (deliveries, more)) = tokio::try_join!(
+                app.inventory(s),
+                app.rooms(s, None),
+                app.profiles(ids),
+                app.pull(s, after),
+            )?;
+            // One new sender normally dominates the first-message path.
+            // Leave the rest of the frame budget for paginated deliveries.
+            let initial = match deliveries.iter().find(|d| d.packet.body.header.index == 0) {
+                Some(row) => Some(app.materials(s, row.packet.body.header.period).await?),
+                None => None,
+            };
+            pack(SyncPage {
+                inventory,
+                rooms,
+                profiles,
+                more,
+                initial,
+                deliveries,
+            })
         }
-        Call::Pull(after) => pack(app.pull(s, after).await?),
         Call::Materials(id) => pack(app.materials(s, id).await?),
-        Call::Roster(id, hash) => pack(app.roster(s, id, hash).await?),
+        Call::Roster(id, hash, head) => pack(app.roster(s, id, hash, head).await?),
         _ => return Err(unauthorized()),
     };
     Ok(value)

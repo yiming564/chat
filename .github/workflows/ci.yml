@@ -59,6 +59,7 @@ jobs:
           docker pull valkey/valkey:9-alpine
           docker pull nginx:stable-trixie
           python3 tests/integration.py --image chatd:tested --nginx-image nginx:stable-trixie
+          python3 tests/integration.py --image chatd:tested --wan-checks --samples 1
           python3 tests/integration.py --image chatd:tested --deployment
 
       - name: Start the hardened unit on the hosted VM

@@ -56,7 +56,7 @@ fn two_thousand_accounts() -> Result<()> {
     let text = Content::text("All hands")?;
     let packet = sender.encrypt(Id::new(), now(), &text)?;
     let large = sender.encrypt(Id::new(), now(), &Content::text(&"a".repeat(MAX_TEXT))?)?;
-    let large_size = pack(Call::Post(Box::new(large.clone()), None)).len();
+    let large_size = pack(Call::Post(Box::new(large.clone()), None, None)).len();
     assert!(large_size <= MAX_FRAME);
     let mut own = Receiver::new(
         cert.clone(),

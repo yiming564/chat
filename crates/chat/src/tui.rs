@@ -5,6 +5,7 @@ use chat_terminal::document;
 mod editor;
 mod files;
 mod graphics;
+mod outgoing;
 mod people;
 #[cfg(test)]
 mod preview;
@@ -12,6 +13,7 @@ mod reader;
 mod render;
 mod selection;
 mod session;
+mod worker;
 
 use crate::i18n::{error, tr};
 use anyhow::{Context, Result, ensure};
@@ -19,14 +21,15 @@ use chat_client::{Client, Notification};
 use chat_protocol::Id;
 use crossterm::{
     event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod,
+        DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers as Mod,
     },
     execute,
 };
 use editor::Editor;
 use futures_util::StreamExt;
-use session::{Focus, Job, PAGE, Panel, Reply, Task, View};
+use session::{Completed, Focus, Job, PAGE, Panel, Reply, Task, View};
 use std::{
     collections::BTreeMap,
     io::{self, IsTerminal},
@@ -82,7 +85,14 @@ struct Ui {
     max_scroll: usize,
     wrap_width: u16,
     height: usize,
-    busy: bool,
+    outbox: outgoing::Queue,
+    syncing: bool,
+    manual_sync: bool,
+    transferring: bool,
+    focused: bool,
+    visible: Vec<Id>,
+    receipt: Option<(time::Instant, Id, Vec<Id>)>,
+    reading: bool,
     command_busy: bool,
     next: Option<Job>,
     sync: bool,
@@ -114,7 +124,14 @@ impl Ui {
             max_scroll: 0,
             wrap_width: 0,
             height: 0,
-            busy: false,
+            outbox: outgoing::Queue::default(),
+            syncing: false,
+            manual_sync: false,
+            transferring: false,
+            focused: true,
+            visible: Vec::new(),
+            receipt: None,
+            reading: false,
             command_busy: false,
             next: None,
             sync: true,
@@ -141,7 +158,7 @@ impl Ui {
 
     fn schedule(&mut self, focus: Focus, task: Task) {
         if let Some(Job {
-            task: Task::Input(_) | Task::Upload(_) | Task::Recall(_),
+            task: Task::Input(_) | Task::Upload(_) | Task::Recall(_) | Task::Save(_),
             ..
         }) = self.next
         {
@@ -149,7 +166,6 @@ impl Ui {
             return;
         }
         let reply_to = match &task {
-            Task::Input(s) if !s.starts_with('/') || s.starts_with("//") => self.reply_to.take(),
             Task::Upload(_) => self.reply_to.take(),
             _ => None,
         };
@@ -205,8 +221,9 @@ impl Ui {
     }
 
     fn apply(&mut self, reply: Reply) {
+        let syncing = matches!(reply.kind, Completed::Sync { .. } | Completed::Receipt);
         match reply.view {
-            Ok(view) => {
+            Some(Ok(view)) => {
                 let previous = self.view.focus;
                 if view.focus.room != previous.room {
                     self.reader = None;
@@ -226,7 +243,7 @@ impl Ui {
                     } else {
                         0
                     };
-                } else if view.total > self.view.total && !reply.syncing {
+                } else if view.total > self.view.total && !syncing {
                     self.scroll = 0;
                 }
                 if view.focus != previous
@@ -251,7 +268,43 @@ impl Ui {
                 }
                 self.view = view;
             }
-            Err(e) => self.error = Some(error(&e)),
+            Some(Err(e)) => self.error = Some(error(&e)),
+            None => {}
+        }
+        self.view.pending = reply.pending.is_some();
+        self.outbox
+            .reconcile(&reply.confirmed, reply.pending, reply.result.is_ok());
+        match reply.kind {
+            Completed::Command => self.command_busy = false,
+            Completed::Recall(_) => {
+                self.command_busy = false;
+                self.sync |= reply.result.is_ok() && !matches!(self.socket, Connection::Online);
+            }
+            Completed::Text(id) => {
+                self.outbox.finish(id, reply.result.is_ok(), reply.pending);
+                if reply.result.is_ok() && !matches!(self.socket, Connection::Online) {
+                    self.sync = true;
+                }
+            }
+            Completed::Sync { more } => {
+                self.syncing = false;
+                self.sync |= more;
+                if !more && std::mem::take(&mut self.manual_sync) && reply.result.is_ok() {
+                    self.notice = Some(tr("Up to date", "已同步").into());
+                }
+            }
+            Completed::Receipt => {
+                self.reading = false;
+                if reply.result.is_ok() && !matches!(self.socket, Connection::Online) {
+                    self.sync = true;
+                }
+            }
+            Completed::Transfer => {
+                self.transferring = false;
+                if reply.result.is_ok() && !matches!(self.socket, Connection::Online) {
+                    self.sync = true;
+                }
+            }
         }
         match reply.result {
             Ok(outcome) => {
@@ -264,70 +317,143 @@ impl Ui {
             }
             Err(e) => {
                 self.error = Some(error(&e));
-                if let Some((draft, reply_to)) = reply.retry
-                    && self.editor.text.is_empty()
-                {
-                    self.editor.insert(&draft);
-                    if reply_to.is_some() {
-                        self.reply_to = reply_to;
+                if self.editor.text.is_empty() && self.reply_to.is_none() {
+                    if let Some(draft) = reply.retry {
+                        self.editor.insert(&draft);
+                    } else if matches!(reply.kind, Completed::Text(_)) {
+                        self.recover();
                     }
                 }
             }
         }
-        self.busy = false;
-        self.command_busy = false;
+    }
+
+    fn recover(&mut self) {
+        if let Some((text, reply)) = self.outbox.failed(self.view.focus.room) {
+            self.editor.insert(&text);
+            self.reply_to = reply;
+        } else {
+            self.notice = Some(tr("No failed draft in this room", "当前房间没有失败草稿").into());
+        }
     }
 
     fn take_job(&mut self) -> Option<Job> {
-        if self.busy {
+        if !self.command_busy
+            && let Some(job) = self.next.take()
+        {
+            if matches!(job.task, Task::Upload(_) | Task::Save(_)) {
+                self.transferring = true;
+            } else {
+                self.command_busy = true;
+            }
+            return Some(job);
+        }
+        if !self.view.pending
+            && let Some(job) = self.outbox.dispatch()
+        {
+            return Some(job);
+        }
+        if self.sync && !self.syncing {
+            self.sync = false;
+            self.syncing = true;
+            return Some(Job {
+                focus: self.view.focus,
+                task: Task::Sync(self.manual_sync),
+                reply_to: None,
+            });
+        }
+        None
+    }
+
+    fn arm_receipt(&mut self) -> Option<time::Instant> {
+        if self.visible.is_empty()
+            || !self.focused
+            || self.reading
+            || self.command_busy
+            || self.view.pending
+            || self.view.focus.skip != 0
+            || self.scroll != 0
+            || self.outbox.unsent()
+        {
+            self.receipt = None;
             return None;
         }
-        let job = self.next.take().or_else(|| {
-            std::mem::take(&mut self.sync).then_some(Job {
-                focus: self.view.focus,
-                task: Task::Sync,
-                reply_to: None,
-            })
-        });
-        self.command_busy = job
-            .as_ref()
-            .is_some_and(|job| !matches!(job.task, Task::Sync));
-        self.busy = job.is_some();
-        job
+        let room = self.view.focus.room?;
+        if let Some((deadline, id, ids)) = &mut self.receipt
+            && *id == room
+        {
+            for &row in &self.visible {
+                if !ids.contains(&row) {
+                    ids.push(row)
+                }
+            }
+            if ids.len() > chat_protocol::MAX_PAGE {
+                ids.drain(..ids.len() - chat_protocol::MAX_PAGE);
+            }
+            return Some(*deadline);
+        }
+        let deadline = time::Instant::now() + Duration::from_millis(500);
+        self.receipt = Some((deadline, room, self.visible.clone()));
+        Some(deadline)
     }
 }
 
 async fn interact(
     terminal: &mut ratatui::DefaultTerminal,
     input: &mut EventStream,
-    mut client: Client,
+    client: Client,
     display: Option<graphics::Display>,
 ) -> Result<Exit> {
     let mut cache = session::Summaries::default();
-    let mut ui = Ui::new(View::capture(&mut client, Focus::default(), &mut cache)?);
+    let mut ui = Ui::new(View::capture(&client, Focus::default(), &mut cache)?);
     ui.graphics.display = display;
     let api = client.api().clone();
     let mut progress = client.transfers();
     let mut hints = client.api().notifications();
-    let (jobs, receiver) = mpsc::channel(1);
-    let (sender, mut replies) = mpsc::channel(1);
-    let worker = tokio::spawn(session::work(client, cache, receiver, sender));
+    let (jobs, receiver) = mpsc::channel(8);
+    let (sender, mut replies) = mpsc::channel(8);
+    let worker = tokio::spawn(worker::work(client, ui.view.focus, cache, receiver, sender));
+    let mut exiting = false;
     let mut fallback = time::interval(Duration::from_secs(20));
     fallback.set_missed_tick_behavior(MissedTickBehavior::Skip);
     fallback.tick().await;
     loop {
-        if let Some(job) = ui.take_job() {
+        if exiting && !ui.outbox.unsent() {
+            break;
+        }
+        while let Some(job) = ui.take_job() {
             jobs.send(job).await.context("client stopped")?;
         }
         ui.flush_clipboard()?;
         terminal.draw(|f| render::draw(f, &mut ui))?;
+        let receipt = ui.arm_receipt();
         tokio::select! {
-            event=input.next()=>match event.transpose()? {
-                Some(Event::Key(key)) if ui.key(key)=>break,
-                Some(Event::Paste(s))=>ui.paste(&s),
-                Some(Event::Mouse(m)) if ui.mouse(m)=>break,
-                None=>break,
-                _=>{}
+            event=input.next()=>{
+                let exit = match event.transpose()? {
+                    Some(Event::Key(key)) => ui.key(key),
+                    Some(Event::Paste(s))=>{ui.paste(&s);false},
+                    Some(Event::Mouse(m))=>ui.mouse(m),
+                    Some(Event::FocusGained)=>{ui.focused=true;false}
+                    Some(Event::FocusLost)=>{ui.focused=false;false}
+                    None=>break,
+                    _=>false
+                };
+                if exit {
+                    if exiting || !ui.outbox.unsent() {break;}
+                    exiting = true;
+                    ui.notice = Some(tr("Waiting for sends. Quit again to discard unsent drafts.", "正在发送，再次退出会丢弃未发送草稿。").into());
+                } else {
+                    exiting = false;
+                }
+            },
+            ()=async {
+                match receipt {
+                    Some(deadline) => time::sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            } => if let Some((_, room, ids))=ui.receipt.take() {
+                ui.reading = true;
+                jobs.send(Job {focus: Focus {room:Some(room),skip:0}, task:Task::Receipt(ids), reply_to:None}).await.context("client stopped")?;
             },
             ()=reader::update(&mut ui.reader, &api)=>{},
             changed=progress.changed()=> {
@@ -335,11 +461,11 @@ async fn interact(
                 ui.transfer = *progress.borrow_and_update();
             },
             hint=hints.recv()=>match hint.context("notification task stopped")? {
-                Notification::Connected=>{ui.socket=Connection::Online;ui.sync=true;}
+                Notification::Connected=>ui.socket=Connection::Online,
                 Notification::Update=>ui.sync=true,
                 Notification::Offline=>ui.socket=Connection::Offline,
             },
-            _=fallback.tick()=>if !matches!(ui.socket,Connection::Online){ui.sync=true;},
+            _=fallback.tick()=>if !matches!(ui.socket,Connection::Online) || ui.outbox.awaiting_echo() || ui.view.pending {ui.sync=true;},
             reply=replies.recv()=>ui.apply(reply.context("client task stopped")?),
         }
     }
@@ -382,7 +508,7 @@ pub async fn run(
         #[cfg(windows)]
         let mut term = tokio::signal::windows::ctrl_close()?;
         let display = graphics::detect();
-        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture, EnableFocusChange)?;
         let mut input = EventStream::new();
         tokio::select! {
             result = async {
@@ -402,7 +528,12 @@ pub async fn run(
             _ = term.recv() => Ok(()),
         }
     }.await;
-    let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+    let _ = execute!(
+        io::stdout(),
+        DisableFocusChange,
+        DisableMouseCapture,
+        DisableBracketedPaste
+    );
     ratatui::restore();
     result
 }
@@ -523,10 +654,12 @@ mod tests {
         request.total = 0;
         let apply = |ui: &mut Ui, view| {
             ui.apply(Reply {
-                view: Ok(view),
+                view: Some(Ok(view)),
                 result: Ok(Outcome::default()),
                 retry: None,
-                syncing: false,
+                kind: Completed::Command,
+                confirmed: vec![],
+                pending: None,
             })
         };
         apply(&mut ui, request);
@@ -539,6 +672,60 @@ mod tests {
         assert!(!screen.contains("unfinished draft"));
         apply(&mut ui, view(one, two));
         assert_eq!(ui.editor.text, "unfinished draft");
+    }
+
+    #[test]
+    fn pending_text_stays_in_its_room_until_authenticated_delivery() {
+        let (id, other) = (Id::new(), Id::new());
+        let mut ui = Ui::new(view(id, other));
+        ui.syncing = true;
+        ui.reply_to = Some(1);
+        ui.editor.insert("//literal");
+        ui.submit(false);
+        let first = ui.take_job().unwrap();
+        let Task::Text(token, _) = first.task else {
+            panic!()
+        };
+        assert_eq!(first.reply_to, Some(1));
+        assert_eq!(first.focus.room, Some(id));
+        ui.editor.insert("second");
+        ui.submit(false);
+        assert!(ui.take_job().is_none());
+        let before = frame(&mut ui, 96, 18);
+        assert!(before.contains("/literal") && before.contains("Queued"));
+        ui.view.focus.room = Some(other);
+        assert!(!frame(&mut ui, 96, 18).contains("/literal"));
+        ui.outbox.finish(token, true, None);
+        let next = ui.take_job().unwrap();
+        assert_eq!(next.focus.room, Some(id));
+        assert!(next.reply_to.is_none());
+        ui.view.focus.room = Some(id);
+        assert!(frame(&mut ui, 96, 18).contains("/literal"));
+        ui.outbox.reconcile(&[token], None, true);
+        assert!(!frame(&mut ui, 96, 18).contains("/literal"));
+    }
+
+    #[test]
+    fn read_markers_require_an_unobscured_focused_latest_view() {
+        let mut ui = Ui::new(view(Id::new(), Id::new()));
+        let mut incoming = Message::sample(1, "incoming");
+        incoming.unread = true;
+        ui.view.messages = vec![incoming];
+        frame(&mut ui, 80, 20);
+        assert!(ui.arm_receipt().is_some());
+        ui.focused = false;
+        assert!(ui.arm_receipt().is_none() && ui.receipt.is_none());
+        ui.focused = true;
+        ui.scroll = 1;
+        assert!(ui.arm_receipt().is_none());
+        ui.scroll = 0;
+        ui.open(Panel::help());
+        frame(&mut ui, 80, 20);
+        assert!(ui.arm_receipt().is_none());
+        ui.panel = None;
+        ui.view.focus.skip = 1;
+        frame(&mut ui, 80, 20);
+        assert!(ui.arm_receipt().is_none());
     }
 
     #[test]

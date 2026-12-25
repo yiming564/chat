@@ -50,6 +50,12 @@ macro_rules! commands {
 
 commands![
     ("/dm", "@USER", "Open a private conversation", "发起私聊"),
+    (
+        "/unsent",
+        "",
+        "Restore a failed draft in this room",
+        "恢复当前房间的失败草稿"
+    ),
     ("/group", "NAME", "Create a group", "创建群组"),
     (
         "/file",

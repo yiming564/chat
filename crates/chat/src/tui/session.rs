@@ -1,6 +1,6 @@
-//! Serialize all uses of the device, including background synchronization.
+//! Concurrent reads and transfers, with one writer for the durable device state.
 use super::{
-    files::{self, Upload},
+    files::Upload,
     people::{self, Mention, Person},
 };
 use crate::{
@@ -16,7 +16,6 @@ use chat_protocol::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 use time::OffsetDateTime;
-use tokio::sync::mpsc;
 
 pub const PAGE: usize = 12;
 
@@ -71,6 +70,9 @@ impl Timestamp {
 }
 
 pub struct Message {
+    pub id: Id,
+    pub read: bool,
+    pub unread: bool,
     pub position: u64,
     pub sender: Id,
     pub heading: String,
@@ -89,6 +91,9 @@ impl Message {
     #[cfg(test)]
     pub fn sample(position: u64, text: &str) -> Self {
         Self {
+            id: Id::new(),
+            read: false,
+            unread: false,
             position,
             sender: Id::new(),
             heading: "Pat".into(),
@@ -160,6 +165,11 @@ impl Message {
             people::expand(text, people)
         };
         Ok(Self {
+            id: row.id,
+            read: client.read_by_peer(row.position),
+            unread: !recalled
+                && row.user != client.user()
+                && row.position > client.rooms()[&row.room].read,
             quote,
             recalled,
             mentions,
@@ -270,7 +280,7 @@ impl View {
         self.cards.iter().find(|c| Some(c.id) == self.focus.room)
     }
 
-    pub fn capture(c: &mut Client, mut focus: Focus, cache: &mut Summaries) -> Result<Self> {
+    pub fn capture(c: &Client, mut focus: Focus, cache: &mut Summaries) -> Result<Self> {
         if focus.room.is_none() {
             focus.room = c.rooms().keys().next().copied();
         }
@@ -284,9 +294,6 @@ impl View {
                 focus.skip = focus.skip.min(total.saturating_sub(1));
                 for row in c.history(id, focus.skip, PAGE)? {
                     messages.push(Message::capture(c, row, &people)?);
-                }
-                if focus.skip == 0 && c.unread(id) > 0 {
-                    c.mark_read(id)?;
                 }
             }
         }
@@ -345,8 +352,11 @@ impl View {
 
 pub enum Task {
     Read,
-    Sync,
+    Sync(bool),
     Input(String),
+    Text(Id, Arc<str>),
+    Receipt(Vec<Id>),
+    Save(String),
     Upload(Upload),
     Recall(u64),
 }
@@ -377,11 +387,22 @@ pub struct Outcome {
     pub notice: Option<String>,
 }
 
+pub enum Completed {
+    Recall(u64),
+    Command,
+    Text(Id),
+    Sync { more: bool },
+    Receipt,
+    Transfer,
+}
+
 pub struct Reply {
-    pub view: Result<View>,
+    pub view: Option<Result<View>>,
     pub result: Result<Outcome>,
-    pub retry: Option<(String, Option<u64>)>,
-    pub syncing: bool,
+    pub retry: Option<String>,
+    pub kind: Completed,
+    pub confirmed: Vec<Id>,
+    pub pending: Option<Id>,
 }
 
 fn identity(c: &Client, id: Id) -> Result<Panel> {
@@ -444,28 +465,10 @@ fn members(c: &Client, room: Id) -> Result<Panel> {
     })
 }
 
-async fn submit(
-    c: &mut Client,
-    focus: &mut Focus,
-    text: &str,
-    reply_to: Option<u64>,
-) -> Result<Outcome> {
+pub(super) async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Result<Outcome> {
     let mut result = Outcome::default();
     let selected = focus.room;
     let room = || selected.context("open a room first with /dm @USER or /group NAME");
-    if !text.starts_with('/') || text.starts_with("//") {
-        c.send_text(room()?, text.strip_prefix('/').unwrap_or(text), reply_to)
-            .await?;
-        focus.skip = 0;
-        if let Err(e) = c.sync().await {
-            result.notice = Some(trf!(
-                "Message sent. Sync failed ({})",
-                "消息已发送，同步失败（{}）",
-                error(&e)
-            ));
-        }
-        return Ok(result);
-    }
     ensure!(!text.contains('\n'), "commands must fit on one line");
     let (op, arg) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
     let arg = arg.trim();
@@ -478,22 +481,6 @@ async fn submit(
         arg
     };
     match op {
-        "/sync" => {
-            c.sync().await?;
-            result.notice = Some(tr("Up to date", "已同步").into());
-        }
-        "/save" => {
-            let usage = tr("Use /save N PATH", "请使用 /save N PATH");
-            let (pos, dest) = arg.split_once(' ').context(usage)?;
-            let pos = pos.parse::<u64>().context(usage)?;
-            let dest = files::destination(dest)?;
-            let n = c.download(room()?, pos, &dest).await?;
-            result.notice = Some(trf!(
-                "Saved {n} bytes to {}",
-                "已保存 {n} 字节至 {}",
-                dest.display()
-            ));
-        }
         "/me" => result.panel = Some(identity(c, c.user())?),
         "/lookup" => {
             let id = c.lookup(name).await?;
@@ -554,89 +541,4 @@ async fn submit(
         }
     }
     Ok(result)
-}
-
-async fn upload(
-    c: &mut Client,
-    focus: &mut Focus,
-    upload: &Upload,
-    reply_to: Option<u64>,
-) -> Result<Outcome> {
-    let room = focus.room.context("choose an active room")?;
-    for path in &upload.paths {
-        if let Err(err) = c.send_file(room, path, upload.kind, reply_to).await {
-            // The status row clips long paths. Keep the cause visible first.
-            bail!("{} · {}", error(&err), path.display());
-        }
-    }
-    focus.skip = 0;
-    let notice = match c.sync().await {
-        Ok(_) => trf!(
-            "Sent {} attachment(s)",
-            "已发送 {} 个附件",
-            upload.paths.len()
-        ),
-        Err(e) => trf!(
-            "Message sent. Sync failed ({})",
-            "消息已发送，同步失败（{}）",
-            error(&e)
-        ),
-    };
-    Ok(Outcome {
-        notice: Some(notice),
-        panel: None,
-    })
-}
-
-pub async fn work(
-    mut client: Client,
-    mut cache: Summaries,
-    mut jobs: mpsc::Receiver<Job>,
-    replies: mpsc::Sender<Reply>,
-) {
-    while let Some(mut job) = jobs.recv().await {
-        let syncing = matches!(job.task, Task::Sync);
-        let before = client.pending();
-        let result = match &job.task {
-            Task::Sync => client.sync().await.map(|_| Outcome::default()),
-            Task::Read => Ok(Outcome::default()),
-            Task::Upload(file) => upload(&mut client, &mut job.focus, file, job.reply_to).await,
-            Task::Input(text) => submit(&mut client, &mut job.focus, text, job.reply_to).await,
-            Task::Recall(n) => {
-                async {
-                    client
-                        .recall(job.focus.room.context("choose an active room")?, *n)
-                        .await?;
-                    client.sync().await?;
-                    Ok(Outcome {
-                        notice: Some(trf!("Recalled #{n}", "已撤回 #{n}")),
-                        ..Outcome::default()
-                    })
-                }
-                .await
-            }
-        };
-        let retry = match job.task {
-            Task::Input(text)
-                if result.is_err()
-                    && (client.pending().is_none() || client.pending() == before) =>
-            {
-                Some((text, job.reply_to))
-            }
-            _ => None,
-        };
-        let view = View::capture(&mut client, job.focus, &mut cache);
-        if replies
-            .send(Reply {
-                view,
-                result,
-                retry,
-                syncing,
-            })
-            .await
-            .is_err()
-        {
-            break;
-        }
-    }
 }

@@ -26,6 +26,7 @@ Use the [agent instructions](../AGENTS.md) for project-wide rules. Keep this map
 - [Original previews and native releases](plans/reader.md) tracks the attachment reader and platform packages.
 - [Message actions and terminal design](plans/interaction.md) tracks selection, encrypted references, local logout, Markdown and themes.
 - [Implementation and test review](plans/review.md) lists findings, changes and the checks retained for coverage.
+- [Messaging latency and read receipts](plans/latency.md) tracks WAN measurements and asynchronous delivery.
 
 ## Working on a change
 
