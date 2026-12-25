@@ -554,6 +554,7 @@ impl Client {
                     .get_or_insert_default()
                     .recalled
                     .insert(position);
+                self.store.cache.remove(target);
             }
             self.state.controls.insert(line.id);
         } else {

@@ -1,7 +1,9 @@
 //! Stateful client shared by the CLI and TUI.
 mod account;
 mod attachments;
+mod cache;
 pub use attachments::{FileKind, ORIGINAL_LIMIT, Original, Progress, StagedFile, decode_image};
+pub use cache::CacheUsage;
 mod network;
 mod profiles;
 mod send;

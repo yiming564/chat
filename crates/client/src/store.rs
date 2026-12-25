@@ -260,6 +260,7 @@ struct FileData {
 
 pub struct Store {
     dir: PathBuf,
+    pub cache: std::sync::Arc<crate::cache::Cache>,
     _lock: File,
 }
 
@@ -285,6 +286,7 @@ impl Store {
         lock.try_lock().context("this profile is already open")?;
         let store = Self {
             dir: dir.to_owned(),
+            cache: crate::cache::Cache::new(dir),
             _lock: lock,
         };
         if create {

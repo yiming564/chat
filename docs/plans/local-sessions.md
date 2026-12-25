@@ -10,7 +10,7 @@ Keep account switching and restarts fast, allow server-enforced sign-in limits, 
 
 - [x] Gate each online unlock on a device-specific server envelope. Default to no expiry and allow absolute limits and administrative or user-initiated sign-out. Keep explicit password-only offline history.
 - [x] Separate switching, locking and deleting local profiles. Adapt the sign-in page to terminal size with ASCII art.
-- [ ] Cache authenticated attachment ciphertext across preview, save and restart. Reuse successful uploads and bound storage per profile.
+- [x] Cache authenticated attachment ciphertext across preview, save and restart. Reuse successful uploads and bound storage per profile.
 - [ ] Sync signed square avatars and render them with an uppercase initial fallback.
 - [ ] Check the affected flows, document migration, and record outcomes.
 
@@ -22,6 +22,7 @@ Keep account switching and restarts fast, allow server-enforced sign-in limits, 
 | Real terminal onboarding | Passed Chinese and English registration, remembered restart, switching, explicit lock and local logout. |
 | Upgrade from 0.5.0 | Passed with the original device ID, fingerprint, offline history and image. The old device login was rejected. |
 | Session policy | Passed online resume, explicit offline password, live administrator and user kicks, shorter expiry policy and service restart. |
+| Attachment request counts | Passed. Two image previews and a later CLI save used one chunk request in total. Saving the sender copy required none. Corrupt cache repair and rejection of corrupt network data passed. |
 
 ## Handoff
 

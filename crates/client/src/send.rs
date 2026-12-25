@@ -515,6 +515,7 @@ impl Client {
         }
         self.save()?;
         if upload.is_some() {
+            let _ = self.store.cache.publish(id, &self.spool(id), None);
             self.clear_spool(id);
         }
         Ok(id)

@@ -13,6 +13,38 @@ use tempfile::NamedTempFile;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
+fn write_chunk(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
+    out.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    out.write_all(bytes)
+}
+
+fn chunk_size(input: &mut File) -> Result<u32> {
+    let mut length = [0u8; 4];
+    input.read_exact(&mut length)?;
+    let n = u32::from_be_bytes(length);
+    ensure!(u64::from(n) <= CHUNK + 64, "invalid encrypted file chunk");
+    Ok(n)
+}
+
+trait Destination: Write {
+    fn restart(&mut self) -> Result<()>;
+}
+
+impl Destination for Vec<u8> {
+    fn restart(&mut self) -> Result<()> {
+        self.zeroize();
+        Ok(())
+    }
+}
+
+impl Destination for NamedTempFile {
+    fn restart(&mut self) -> Result<()> {
+        self.as_file().set_len(0)?;
+        self.rewind()?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
     Auto,
@@ -160,8 +192,7 @@ fn prepare(
         chunk.zeroize();
         let bytes = pack(sealed);
         parts.push(sha(&bytes));
-        temp.write_all(&(bytes.len() as u32).to_be_bytes())?;
-        temp.write_all(&bytes)?;
+        write_chunk(&mut temp, &bytes)?;
         progress.report(
             "Encrypting",
             (u64::from(index + 1) * CHUNK).min(upload.size),
@@ -346,10 +377,7 @@ impl Client {
             let mut input =
                 File::open(path).context("cannot reopen the queued encrypted attachment")?;
             for index in 0..count {
-                let mut length = [0u8; 4];
-                input.read_exact(&mut length)?;
-                let n = u32::from_be_bytes(length);
-                ensure!(u64::from(n) <= CHUNK + 64, "invalid encrypted file chunk");
+                let n = chunk_size(&mut input)?;
                 if index < first {
                     input.seek_relative(n.into())?;
                     continue;
@@ -369,6 +397,21 @@ impl Client {
         self.save_file(room, position, dest.to_owned())?.await
     }
 
+    pub fn original(&self, row: &Line) -> Result<Option<Original>> {
+        if self.recalled(row.position) {
+            return Ok(None);
+        }
+        let mut original = Original::from_line(row)?;
+        if let Some(file) = &mut original {
+            file.cache = Some(self.store.cache.entry(row.id));
+        }
+        Ok(original)
+    }
+
+    pub fn cache(&self, clear: bool) -> Result<CacheUsage> {
+        self.store.cache.usage(clear)
+    }
+
     pub fn save_file(
         &self,
         room: Id,
@@ -376,7 +419,7 @@ impl Client {
         dest: PathBuf,
     ) -> Result<impl Future<Output = Result<u64>> + Send + 'static> {
         let row = self.message(room, position)?;
-        let original = Original::from_line(&row)?.context("select a file or image")?;
+        let original = self.original(&row)?.context("select a file or image")?;
         let api = self.api.clone();
         let progress = Reporter(self.progress.clone());
         Ok(async move {
@@ -408,6 +451,7 @@ impl Client {
 pub struct Original {
     file: Upload,
     attachment: Attachment,
+    cache: Option<cache::Entry>,
 }
 
 impl Original {
@@ -419,6 +463,7 @@ impl Original {
                 size: attachment.file.size,
             },
             attachment,
+            cache: None,
         }))
     }
 
@@ -447,13 +492,70 @@ impl Original {
         Ok(data)
     }
 
+    /// Recheck each ciphertext and the signed manifest even on a local hit.
+    /// Destination errors are fatal. Only cache errors warrant a network retry.
+    async fn replay(
+        &self,
+        mut input: File,
+        output: &mut impl Destination,
+        progress: &mut impl FnMut(u64),
+    ) -> Result<bool> {
+        let file = self.file;
+        let mut hashes = vec![];
+        let count = file.count()?;
+        for index in 0..count {
+            let key = self.attachment.key.clone();
+            let chunk = tokio::task::spawn_blocking(move || -> Result<_> {
+                let mut bytes = vec![0; chunk_size(&mut input)? as usize];
+                input.read_exact(&mut bytes)?;
+                if index + 1 == count {
+                    ensure!(
+                        input.read(&mut [0])? == 0,
+                        "trailing data in attachment cache"
+                    );
+                }
+                let plain = file.open(index, &key, &unpack(&bytes)?)?;
+                Ok((input, sha(&bytes), Zeroizing::new(Vec::<u8>::from(plain))))
+            })
+            .await?;
+            let Ok((next, digest, plain)) = chunk else {
+                return Ok(false);
+            };
+            hashes.push(digest);
+            output.write_all(&plain)?;
+            progress((u64::from(index + 1) * CHUNK).min(file.size));
+            input = next;
+        }
+        if file.digest(&hashes)? != self.attachment.file.digest {
+            return Ok(false);
+        }
+        let _ = input.set_modified(std::time::SystemTime::now());
+        Ok(true)
+    }
+
     async fn stream(
         &self,
         api: &Api,
-        output: &mut impl Write,
+        output: &mut impl Destination,
         mut progress: impl FnMut(u64),
     ) -> Result<()> {
         let file = self.file;
+        let mut staged = None;
+        let _guard = if let Some(entry) = &self.cache {
+            let guard = entry.gate.lock().await;
+            if let Some(input) = entry.cache.open(file.message) {
+                if self.replay(input, output, &mut progress).await? {
+                    return Ok(());
+                }
+                entry.cache.discard(file.message);
+                output.restart()?;
+                progress(0);
+            }
+            staged = entry.cache.stage(file.size);
+            Some(guard)
+        } else {
+            None
+        };
         let mut hashes = Vec::new();
         // Keep a bounded window in flight. Verify, hash and write in order.
         let mut chunks = stream::iter(0..file.count()?)
@@ -462,19 +564,37 @@ impl Original {
         while let Some(result) = chunks.next().await {
             let index = hashes.len() as u32;
             let part = result?;
-            hashes.push(sha(&pack(&part)));
+            let bytes = pack(&part);
+            hashes.push(sha(&bytes));
             let plain = Zeroizing::new(Vec::<u8>::from(file.open(
                 index,
                 &self.attachment.key,
                 &part,
             )?));
             output.write_all(&plain)?;
+            if let Some(mut temp) = staged.take() {
+                staged = tokio::task::spawn_blocking(move || {
+                    write_chunk(&mut temp, &bytes).ok().map(|()| temp)
+                })
+                .await
+                .ok()
+                .flatten();
+            }
             progress((u64::from(index + 1) * CHUNK).min(file.size));
         }
         ensure!(
             file.digest(&hashes)? == self.attachment.file.digest,
             "file does not match signed message"
         );
+        if let (Some(entry), Some(temp)) = (&self.cache, staged) {
+            let cache = entry.cache.clone();
+            let gate = entry.gate.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let path = temp.into_temp_path();
+                cache.publish(file.message, &path, Some(&gate))
+            })
+            .await;
+        }
         Ok(())
     }
 }

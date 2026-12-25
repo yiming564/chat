@@ -63,6 +63,10 @@ impl ProfileInfo {
         self.checked(root)?.forget()
     }
 
+    pub fn cache(&self, root: &Path, clear: bool) -> Result<crate::CacheUsage> {
+        self.checked(root)?.cache.usage(clear)
+    }
+
     pub fn logout(&self, root: &Path) -> Result<()> {
         let lock = self.checked(root)?;
         // Move the entire managed profile out of discovery before releasing

@@ -20,6 +20,17 @@ macro_rules! trf {
 }
 pub(crate) use trf;
 
+pub fn cache(usage: chat_client::CacheUsage) -> String {
+    let mib = 1024 * 1024;
+    trf!(
+        "Attachment cache · {} files · {:.2} / {} MiB",
+        "附件缓存 · {} 个文件 · {:.2} / {} MiB",
+        usage.files,
+        usage.bytes as f64 / mib as f64,
+        usage.limit / mib
+    )
+}
+
 // Clap generates its own headings and diagnostic boilerplate separately from
 // our translated command descriptions. Keep argument and environment names.
 pub fn clap_message(message: &str) -> String {
@@ -107,6 +118,7 @@ fn translate_error(s: &str) -> String {
             "账号或密码槽已变更，请重新登录"
         }
         "unknown device" => "找不到该设备",
+        "invalid attachment cache" => "附件缓存目录无效",
         "use lock on the current device" => "请使用锁定功能锁定本机",
         "set --dir for the device" => "请使用 --dir 指定本地存储目录",
         "input closed" => "输入已关闭",

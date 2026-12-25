@@ -6,6 +6,7 @@
 
 ### Added
 
+- Reuse encrypted attachments across previews, saves, successful uploads and restarts. Each profile gets a 2 GiB cache by default. Configure `CHAT_CACHE_MIB` or manage it with `/cache` and `chat cache`.
 - Sign in once, switch accounts with F2 and resume online after a restart. Use `/lock` or `chat lock` to require the password locally. The sign-in page now has a responsive ASCII wordmark.
 - Operators can set `CHAT_SESSION_DAYS` (default 0, no deadline) and use `chatd kick USER [--device ID]`. Users can sign out other devices with `/kick ID` or `chat kick ID`.
 

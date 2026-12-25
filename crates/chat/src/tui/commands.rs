@@ -160,6 +160,12 @@ commands![
     ("/lock", "", "Lock the current account", "锁定当前账号"),
     ("/devices", "", "List your devices", "查看自己的设备"),
     (
+        "/cache",
+        "[clear]",
+        "Show or clear the attachment cache",
+        "查看或清空附件缓存"
+    ),
+    (
         "/kick",
         "DEVICE",
         "Require sign-in on another device",

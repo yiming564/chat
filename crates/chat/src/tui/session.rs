@@ -140,7 +140,7 @@ impl Message {
                 None => tr("Original unavailable", "原消息不可见").into(),
             })
         };
-        let original = Original::from_line(&row)?.map(Arc::new);
+        let original = client.original(&row)?.map(Arc::new);
         let text = if recalled {
             tr("[recalled]", "[已撤回]").into()
         } else if let Some(a) = &original {
@@ -486,6 +486,9 @@ pub(super) async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Res
     };
     match op {
         "/me" => result.panel = Some(identity(c, c.user())?),
+        "/cache" if matches!(arg, "" | "clear") => {
+            result.notice = Some(crate::i18n::cache(c.cache(arg == "clear")?));
+        }
         "/devices" => {
             c.sync().await?;
             let lines = c

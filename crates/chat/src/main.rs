@@ -98,6 +98,11 @@ enum Command {
     Accounts,
     #[command(about = tr("Forget the local sign-in key and keep encrypted data.", "清除本机免密登录密钥，保留加密数据。"))]
     Lock,
+    #[command(about = tr("Show local encrypted attachment cache usage.", "查看本机加密附件缓存用量。"))]
+    Cache {
+        #[arg(long, help = tr("Clear cached attachments and keep pending uploads.", "清空附件缓存，保留待上传的文件。"))]
+        clear: bool,
+    },
     #[command(about = tr("Require the account password again on another device.", "让另一台设备重新输入账号密码。"))]
     Kick { device: Id },
     #[command(about = tr("Remove this local account, including cached history and pending sends.", "移除本机账号、缓存历史和待发消息。"))]
@@ -427,6 +432,10 @@ async fn start(mut opts: Options) -> Result<()> {
     if matches!(command, Command::Lock) {
         info.lock(&root)?;
         println!("{}", trf!("Locked @{}", "已锁定 @{}", info.username));
+        return Ok(());
+    }
+    if let Command::Cache { clear } = command {
+        println!("{}", i18n::cache(info.cache(&root, clear)?));
         return Ok(());
     }
     if let Command::Logout { yes } = command {
