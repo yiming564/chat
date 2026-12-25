@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 
 pub enum Confirm {
     Update,
-    Room,
+    Command,
     Recall(u64),
     Logout,
     Upload(Upload, Hash),
@@ -400,7 +400,7 @@ impl Ui {
                     return false;
                 }
                 "/accounts" | "/lock" => {
-                    self.exit = if self.editor.text.trim() == "/lock" {
+                    self.exit = if text == "/lock" {
                         super::Exit::Lock
                     } else {
                         super::Exit::Switch
@@ -456,6 +456,23 @@ impl Ui {
                     }
                     return false;
                 }
+                command
+                    if !confirmed
+                        && command.starts_with("/avatar ")
+                        && command != "/avatar --clear" =>
+                {
+                    self.open(Panel {
+                        title: tr("Publish avatar?", "公开头像？").into(),
+                        lines: vec![
+                            text.trim_start_matches("/avatar ").into(),
+                            String::new(),
+                            tr("Anyone who can look up your account can see the center crop (32×32).", "能查找你账号的用户均可见居中裁剪后的头像（32×32）。").into(),
+                            tr("Y to publish · Esc to cancel", "Y 发布 · Esc 取消").into(),
+                        ],
+                    });
+                    self.confirm = Some(Confirm::Command);
+                    return false;
+                }
                 "/leave" | "/block" | "/dissolve" if !confirmed => {
                     let title = self
                         .view
@@ -476,7 +493,7 @@ impl Ui {
                             .into(),
                         ],
                     });
-                    self.confirm = Some(Confirm::Room);
+                    self.confirm = Some(Confirm::Command);
                     return false;
                 }
                 _ => {}
@@ -558,7 +575,7 @@ impl Ui {
                 self.schedule(self.view.focus, Task::Recall(n));
                 false
             }
-            Confirm::Room => self.submit(true),
+            Confirm::Command => self.submit(true),
         }
     }
 

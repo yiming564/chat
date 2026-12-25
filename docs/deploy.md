@@ -108,6 +108,7 @@ Set these values in Compose's private `.env` or in `/etc/chat/chatd.env` for sys
 ```dotenv
 CHAT_REGISTRATION=invite
 CHAT_MAX_ATTACHMENT_MIB=1024
+CHAT_SESSION_DAYS=0
 CHAT_SMTP_HOST=127.0.0.1
 CHAT_SMTP_PORT=25
 CHAT_SMTP_SECURITY=plain
@@ -117,6 +118,7 @@ CHAT_SMTP_FROM=chat@example.org
 | Setting | Behavior |
 | --- | --- |
 | `CHAT_REGISTRATION` | `invite` (default) requires a one-time administrator invitation. `open` allows registration without one. Both require email verification. |
+| `CHAT_SESSION_DAYS` | Absolute days since password sign-in. Accepts 0 through 36,500. Default 0 means no deadline. |
 | `CHAT_MAX_ATTACHMENT_MIB` | Maximum original file size in MiB, from 1 through 65,536. Default 1,024. Each request contains at most one 2 MiB data chunk plus CBOR and authentication overhead. |
 | `CHAT_SMTP_HOST`, `CHAT_SMTP_FROM` | SMTP host and sender address. With no host, registration is disabled. Existing users can still log in. |
 | `CHAT_SMTP_SECURITY`, `CHAT_SMTP_PORT` | `tls` uses implicit TLS on 465 by default. `starttls` requires a TLS upgrade on 587. `plain` defaults to 25 and requires a numeric loopback address. A port override is optional. |
@@ -136,6 +138,19 @@ Only the operator with administrative CLI access can issue a ten-character invit
 An email code has six digits and expires after ten minutes or five wrong attempts. Requesting another code supersedes the previous one. A successful verification grants 15 minutes to create the account. The relay permits one mail request per address per 30 seconds, six per hour per address and 240 per minute globally. The test inbox in the [local demo](../README.md#try-it-locally) prints codes and accepts only test addresses. Keep it out of real deployments.
 
 For a standalone relay run `chatd migrate` before the first administrative command. `chatd serve` applies the idempotent schema automatically. Synchronize device clocks for authentication and key rotation.
+
+## Session policy and sign-out
+
+Set `CHAT_SESSION_DAYS` in the Compose `.env` or systemd environment file. Alternatively run `chatd serve --session-days 7` for a seven-day limit. Days are 24 hours each. A stricter policy on restart counts from the original password sign-in. A more permissive policy applies to new sessions only. Switching accounts, reading messages and renewing 15-minute HTTP tokens never extend the deadline.
+
+Administrators can end one device session or all sessions for an exact username. With systemd, run `chatd kick` directly in an environment with `CHAT_DATABASE_URL`. Users can find device IDs with `chat devices`.
+
+```sh
+docker compose exec chatd chatd kick maya --device DEVICE_ID
+docker compose exec chatd chatd kick maya
+```
+
+The service checks PostgreSQL on every device authorization. A PostgreSQL notification wakes connected clients after a kick. Disconnected devices are checked when they reconnect. The next login requires a password. The device stays on the roster and previously saved data remains accessible. Use `chat revoke` for a lost device.
 
 ## Reverse proxy
 
@@ -173,9 +188,11 @@ pg_restore --list < "$HOME/chat.dump"
 
 Keep dumps outside the working tree. Test restoration into an isolated, empty database with the same role names. An old database snapshot can conflict with later local signed histories. Never roll back a live client profile to reuse old ratchets. Before upgrading, read the [changelog](../CHANGELOG.md). Interfaces and stored formats can change without compatibility before 1.0. Preserve originals and test with new directories before migrating any real data.
 
-### Upgrading from 0.2 or 0.3
+### Upgrading from 0.2 through 0.5
 
-The new message types require no schema changes. Upgrade readers to see replies and recalls. An older peer can exchange ordinary messages but may keep showing recalled content. The first unlock builds a local message index. Older clients cannot reopen the upgraded profile. See the [client guide](client.md) before switching machines.
+Back up the database and upgrade the relay and clients together. The relay adds a device session table and an account authorization epoch on startup. Device-only login is retired. On each existing device, sign in with the password once. The client retains its identity and history and replaces its local password slot with an envelope for the device storage key. Older versions cannot reopen the migrated profile.
+
+Database backups include the encrypted master envelopes for remembered sessions. Restoring an older backup can also restore sessions that were valid then and were later terminated. Run `chatd kick USER` for affected accounts before restoring public access. See the [client guide](client.md#remembered-sign-in).
 
 ### Upgrading a 0.1.0 installation
 

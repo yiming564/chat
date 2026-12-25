@@ -24,14 +24,16 @@
 
 **[Download the latest release](https://github.com/yiming564/chat/releases/latest)** for Windows x64, macOS on Apple silicon, and Linux on x64 or ARM64. Choose `chat` for the terminal or `chatd` for the server. [Check the archive and connect](docs/install.md).
 
+**Upgrading from 0.5 or earlier?** Update `chatd` and `chat` together. Each local profile migrates on its first password unlock. Read the [upgrade guide](docs/deploy.md#backups-and-upgrades) first.
+
 ## What you can do
 
-- **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available.
+- **Start in the terminal.** Run `chat` to register, sign in or choose an account. The interface follows your locale. English and Simplified Chinese are available. Set a public avatar with `/avatar PATH`.
 - **Talk in rooms.** Accept or block private requests before reading them. Invite up to 2,000 accounts including the group owner. Every message shows its local time.
 - **Keep typing during sync.** See queued messages immediately. ✓ means accepted by the relay and ✓✓ means read by at least one other account. [Read receipts and retries](docs/client.md#delivery-and-reading).
 - **Share files and pictures.** Drop a file, check the destination and confirm. Uploads use encrypted 2 MiB chunks. The default file limit is 1 GiB. The client detects Kitty, iTerm2 and Sixel for inline previews.
-- **Read attachments in place.** Select an image and click it again to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source.
-- **Use multiple accounts and devices.** Open separate accounts in parallel. Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
+- **Read attachments in place.** Select an image and click it again to fit the verified original to the window. Open source files with syntax highlighting, or switch between rendered Markdown and its source. Reopening and saving reuse an encrypted local cache.
+- **Use multiple accounts and devices.** Open separate accounts in parallel. Switching and restarting preserve [online sign-in](docs/client.md#remembered-sign-in). Sign in with your exact username and password to restore encrypted history on a new device. No other device needs to be online.
 - **Work from scripts.** The same binary provides CLI commands for sending, saving files, managing devices and verifying fingerprints.
 - **Review updates before installing.** Official clients download stable releases in the background. Check the version and SHA-256 with [`/update`](docs/install.md#update-chat).
 
@@ -67,7 +69,7 @@ Run `./target/debug/chat` from the same checkout in each terminal. Choose **Regi
 | Type `/dm @ren` and send a message | Select the request and click `/accept` |
 | Drop a picture and confirm | Right-click the attachment and choose **Save as** |
 
-Type `/` for commands or `@` for people. **Tab** completes a suggestion. Drag to select text and **Ctrl+C** to copy. Right-click for replies and recalls. Press **F1** for help, **F2** to lock, **F3** for the reader or **F4** to switch graphics modes. Drag the room divider to resize the sidebar. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
+Type `/` for commands or `@` for people. **Tab** completes a suggestion. Drag to select text and **Ctrl+C** to copy. Right-click for replies and recalls. Press **F1** for help, **F2** to switch accounts, `/lock` to lock this profile, **F3** for the reader or **F4** to switch graphics modes. Drag the room divider to resize the sidebar. Set `CHAT_LANG=zh-CN` or `CHAT_LANG=en` to override the terminal locale.
 
 ### 3. Stop the demo
 

@@ -234,6 +234,10 @@ def onboarding(work, env, chat, url):
     password = a.password.read_text().strip()
     with contextlib.closing(Terminal(a, prompt=True, env=cn)) as term:
         term.until("o o o")
+        term.resize(32, 12)
+        assert "o o o" not in term.until("注册")
+        term.resize(108, 30)
+        term.until("o o o")
         term.click("注册")
         assert "显示名称" not in term.until("邮箱")
         term.type("firstlogin@example.test\r\r")
@@ -266,6 +270,7 @@ def onboarding(work, env, chat, url):
     assert "林晓" in a("whoami")
     with contextlib.closing(Terminal(a, prompt=True)) as term:
         term.until("live")
+        assert b"Resuming session" in term.raw and b"Account password" not in term.raw
         term.type("/accounts\r")
         term.until("Choose an account")
         term.click(" Lock ")
@@ -628,3 +633,57 @@ def reader_check(a, b, room, work):
         assert term.message("[recalled]")[1] == term.height - 6
         term.quit()
     print("PASS  original image resizes, code and Markdown styling, source toggle, adjacent messages, cancellation and scrolling", flush=True)
+
+
+def avatars(work, env, chat, url):
+    from attachments import png
+    from integration import sql
+    from scenarios import Device
+    a = Device(work, env, chat, url, "avatar-author")
+    b = Device(work, env, chat, url, "avatar-reader")
+    a.register("Birch", "faye")
+    b.register("Willow")
+    room = a("group", "Garden")
+    a("invite", room, "Willow")
+    b("accept", room)
+    a("send", room, "Poppies")
+    a("send", room, "Tulips")
+    photo = work / "me with no suffix"
+    photo.write_bytes(png(128, 64) + b"test-metadata-private")
+    fake = work / "avatar.png"
+    fake.write_text("invalid image")
+    a("avatar", fake, success=False)
+    with contextlib.closing(Terminal(b, env=dict(env, CHAT_IMAGES="blocks"))) as term:
+        term.until("Tulips")
+        initial = term.until("F faye @Birch")
+        assert initial.count("@Birch") == 2  # sender block and group owner
+        with contextlib.closing(Terminal(a)) as author:
+            author.until("Poppies")
+            author.type('/avatar "' + str(photo) + '"\r')
+            author.until("Publish avatar?")
+            author.type("y")
+            author.until("Public avatar updated")
+            author.quit()
+        # No DM and no new message. The profile notification alone must
+        # repaint exactly two cells on the existing compact sender row.
+        def changed(name):
+            return any(re.search("[▀▄]{2} " + name + " @Birch", "".join(row)) for row in term.cells)
+        term.until("faye @Birch", ready_when=lambda: changed("faye"))
+        a("profile", "River")
+        term.until("River @Birch", ready_when=lambda: changed("River"))
+        term.quit()
+    assert sql(env, """SELECT position(convert_to('test-metadata-private','UTF8') IN profile)=0
+                          AND position(convert_to('me with no suffix','UTF8') IN profile)=0
+                          FROM accounts WHERE username='Birch'""") == "t"
+    local = dict(env, CHAT_IMAGES="kitty", TERM_PROGRAM="terminal")
+    local.pop("TMUX", None)
+    with contextlib.closing(Terminal(b, env=local)) as term:
+        term.until("River @Birch")
+        chunks = re.findall(rb"\x1b_Gq=2,[^;]+;([a-zA-Z0-9+/=]+)\x1b\\", term.raw)
+        assert any(len(base64.b64decode(chunk)) == 20 * 20 * 4 for chunk in chunks)
+        term.quit()
+    a("avatar", "--clear")
+    with contextlib.closing(Terminal(b, env=dict(env, CHAT_IMAGES="blocks"))) as term:
+        assert "Tulips" in term.until("R River @Birch")
+        term.quit()
+    print("PASS  public avatar signing and removal, group updates, compact two-cell fallback and Kitty pixels", flush=True)

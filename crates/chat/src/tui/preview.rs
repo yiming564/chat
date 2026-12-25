@@ -1,6 +1,8 @@
 //! Reproduce the README preview with the same renderer as the interactive client.
 use super::{
-    Connection, Ui, render,
+    Connection, Ui,
+    avatar::Avatar,
+    render,
     session::{Card, Focus, Message, View},
 };
 use chat_protocol::{
@@ -20,6 +22,7 @@ fn example() -> Ui {
     let mut ui = Ui::new(View {
         people: vec![],
         name: "@maya".into(),
+        avatar: Avatar::initial("Maya", "maya"),
         focus: Focus {
             room: Some(room),
             skip: 0,
@@ -30,6 +33,7 @@ fn example() -> Ui {
             Card {
                 id: room,
                 title: "Night train".into(),
+                avatar: Avatar::initial("Night train", ""),
                 summary: "Look for a yellow scarf.".into(),
                 state: "active",
                 direct: false,
@@ -39,6 +43,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Ren @ren".into(),
+                avatar: Avatar::initial("Ren @ren", ""),
                 summary: "See you on board.".into(),
                 state: "active",
                 direct: true,
@@ -48,6 +53,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Listening club".into(),
+                avatar: Avatar::initial("Listening club", ""),
                 summary: "[File] playlist.md".into(),
                 state: "active",
                 direct: false,
@@ -57,6 +63,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Mira @mira".into(),
+                avatar: Avatar::initial("Mira @mira", ""),
                 summary: "Private request".into(),
                 state: "request",
                 direct: true,
@@ -66,6 +73,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Field notes".into(),
+                avatar: Avatar::initial("Field notes", ""),
                 summary: "We found the trail.".into(),
                 state: "active",
                 direct: false,
@@ -75,6 +83,7 @@ fn example() -> Ui {
             Card {
                 id: Id::new(),
                 title: "Jo @jo".into(),
+                avatar: Avatar::initial("Jo @jo", ""),
                 summary: "[Image] map.png".into(),
                 state: "active",
                 direct: true,
@@ -104,6 +113,7 @@ fn example() -> Ui {
                     id: Id::new(),
                     read: true,
                     unread: false,
+                    avatar: Avatar::initial(who, ""),
                     heading: match who {
                         "ren" => "Ren",
                         "maya" => "Maya",

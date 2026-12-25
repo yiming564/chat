@@ -123,6 +123,37 @@ pub fn decode_image(encoded: &[u8]) -> Result<(&'static str, DynamicImage)> {
     Ok((format, decoded))
 }
 
+pub(super) fn avatar(path: &Path) -> Result<Bytes> {
+    let input = File::open(path).context("cannot open avatar")?;
+    let metadata = input.metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= ORIGINAL_LIMIT,
+        "image exceeds preview limits"
+    );
+    let mut encoded = Zeroizing::new(Vec::new());
+    input.take(ORIGINAL_LIMIT + 1).read_to_end(&mut encoded)?;
+    let (_, image) = decode_image(&encoded).context("cannot decode avatar")?;
+    let side = image.width().min(image.height());
+    let square = image.crop_imm(
+        (image.width() - side) / 2,
+        (image.height() - side) / 2,
+        side,
+        side,
+    );
+    let mut pixels = square
+        .resize_exact(
+            AVATAR_SIDE,
+            AVATAR_SIDE,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_rgba8();
+    // Clear invisible RGB channels as well as dropping container metadata.
+    for pixel in pixels.pixels_mut().filter(|p| p.0[3] == 0) {
+        pixel.0 = [0; 4];
+    }
+    Ok(pixels.into_raw().into())
+}
+
 fn preview(encoded: &[u8]) -> Result<Preview> {
     let (format, decoded) = decode_image(encoded)?;
     let (width, height) = (decoded.width(), decoded.height());

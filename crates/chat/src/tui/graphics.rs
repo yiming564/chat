@@ -311,9 +311,46 @@ pub struct Graphics {
     first: usize,
     size: Size,
     cache: BTreeMap<u64, Option<Protocol>>,
+    avatars: BTreeMap<chat_protocol::Id, (u64, Option<Protocol>)>,
 }
 
 impl Graphics {
+    pub fn avatar(&mut self, picture: &super::avatar::Picture) -> Option<&Protocol> {
+        use chat_protocol::identity::AVATAR_SIDE;
+        use image::imageops::{self, FilterType};
+        let display = self.display.as_ref()?;
+        let choices = &display.order[self.first..];
+        if choices.is_empty() {
+            return None;
+        }
+        if self.avatars.len() >= 128 && !self.avatars.contains_key(&picture.user) {
+            self.avatars.clear();
+        }
+        let (revision, protocol) = self.avatars.entry(picture.user).or_insert((0, None));
+        if *revision != picture.serial {
+            *revision = picture.serial;
+            let input = RgbaImage::from_raw(AVATAR_SIDE, AVATAR_SIDE, picture.pixels.clone())?;
+            let width = u32::from(display.cell.width) * 2;
+            let height = u32::from(display.cell.height);
+            let side = width.min(height);
+            let square = imageops::resize(&input, side, side, FilterType::Triangle);
+            // Letterbox cells with a nonstandard aspect ratio. Never stretch
+            // the square crop to make it fill a rectangular pixel grid.
+            let mut canvas = RgbaImage::new(width, height);
+            imageops::overlay(
+                &mut canvas,
+                &square,
+                ((width - side) / 2).into(),
+                ((height - side) / 2).into(),
+            );
+            let image = DynamicImage::ImageRgba8(canvas);
+            *protocol = fallback(choices, |kind| {
+                encode(kind, image.clone(), Size::new(2, 1), display.tmux)
+            });
+        }
+        protocol.as_ref()
+    }
+
     pub fn get(&self, position: u64) -> Option<&Protocol> {
         self.cache.get(&position).and_then(Option::as_ref)
     }
@@ -323,6 +360,7 @@ impl Graphics {
             return tr("off", "关闭");
         };
         self.cache.clear();
+        self.avatars.clear();
         self.first = (self.first + 1) % (display.order.len() + 1);
         self.current()
     }

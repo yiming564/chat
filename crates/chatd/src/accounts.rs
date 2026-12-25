@@ -267,7 +267,7 @@ impl App {
                 && u64::try_from(serial)?.checked_add(1) == Some(p.serial),
             conflict("profile changed")
         );
-        label(&p.display)?;
+        p.validate()?;
         profile.verify("display-name", &device.key)?;
         sqlx::query("UPDATE accounts SET profile=$1,profile_serial=$3 WHERE id=$2")
             .bind(pack(&profile))
@@ -275,16 +275,20 @@ impl App {
             .bind(i64::try_from(p.serial)?)
             .execute(&mut *tx)
             .await?;
-        let peers: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT CASE WHEN direct_low=$1 THEN direct_high ELSE direct_low END FROM rooms
-              WHERE direct_low=$1 OR direct_high=$1",
+        // Notify current peers, including group speakers. Historical room
+        // access on its own does not imply that a member is still present.
+        let rooms: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT r.state FROM room_access a JOIN rooms r ON r.id=a.room WHERE a.account=$1",
         )
         .bind(session.user.uuid())
         .fetch_all(&mut *tx)
         .await?;
-        let mut viewers = vec![session.user];
-        for id in peers {
-            viewers.push(id.try_into()?);
+        let mut viewers = BTreeSet::from([session.user]);
+        for bytes in rooms {
+            let room: room::Room = unpack(&bytes)?;
+            if !room.closed && room.recipients().contains_key(&session.user) {
+                viewers.extend(room.recipients().keys().copied());
+            }
         }
         tx.commit().await?;
         self.wake(viewers);

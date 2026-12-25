@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 用 `/avatar 路径` 或 `chat avatar 路径` 设置公开头像。带签名的 32×32 方形头像在终端占两列，用 `--clear` 清除后恢复大写首字母。
 - 本机账号独立缓存附件密文，预览、保存和成功上传的副本可复用。默认 2 GiB，支持 `CHAT_CACHE_MIB`、`/cache` 和 `chat cache`。
 - 登录后可用 F2 切换账号，重启后可在线免密恢复。使用 `/lock` 或 `chat lock` 恢复本机密码保护。登录页新增适配终端尺寸的 ASCII 标识。
 - 管理员可用 `CHAT_SESSION_DAYS` 限制登录天数（默认 0，永不过期），并用 `chatd kick USER [--device ID]` 踢出会话。用户可用 `/kick ID` 或 `chat kick ID` 踢出自己的其他设备。

@@ -108,6 +108,7 @@ sudo systemd-run --quiet --wait --pipe --collect \
 ```dotenv
 CHAT_REGISTRATION=invite
 CHAT_MAX_ATTACHMENT_MIB=1024
+CHAT_SESSION_DAYS=0
 CHAT_SMTP_HOST=127.0.0.1
 CHAT_SMTP_PORT=25
 CHAT_SMTP_SECURITY=plain
@@ -117,6 +118,7 @@ CHAT_SMTP_FROM=chat@example.org
 | 配置项 | 行为 |
 | --- | --- |
 | `CHAT_REGISTRATION` | 默认 `invite`，需要管理员签发的一次性邀请码。`open` 允许无邀请码注册。两种模式均须验证邮箱。 |
+| `CHAT_SESSION_DAYS` | 从上次密码登录起的最长天数。允许 0 至 36,500，默认 0 表示永不过期。 |
 | `CHAT_MAX_ATTACHMENT_MIB` | 单个原始文件大小上限，单位 MiB，范围 1 至 65,536，默认 1,024。每个请求最多传输一个 2 MiB 数据块及 CBOR 和认证开销。 |
 | `CHAT_SMTP_HOST`、`CHAT_SMTP_FROM` | SMTP 主机和发件地址。不设置主机时关闭注册，已有用户仍可登录。 |
 | `CHAT_SMTP_SECURITY`、`CHAT_SMTP_PORT` | `tls` 默认通过 465 端口使用隐式 TLS。`starttls` 默认通过 587 强制升级到 TLS。`plain` 默认使用 25，仅接受数字回环地址。可另行指定端口。 |
@@ -136,6 +138,19 @@ docker compose exec chatd chatd users
 邮箱验证码为六位数字，十分钟后或输错五次后失效。申请新验证码会让先前的验证码失效。验证成功后有 15 分钟完成账号创建。每个邮箱每 30 秒可请求一次，每小时最多六次，全局上限为每分钟 240 次。[本地体验](../../README.zh-CN.md#本地体验)使用的测试收件箱会打印验证码，仅接受测试地址，请勿用于实际部署。
 
 独立运行时，在首次执行管理命令前运行 `chatd migrate`。`chatd serve` 启动时自动应用幂等的表结构变更。请确保设备时钟同步，以便进行认证和密钥轮换。
+
+## 会话策略与踢出
+
+在 Compose 的 `.env` 或 systemd 的环境文件中设置 `CHAT_SESSION_DAYS`。也可运行 `chatd serve --session-days 7` 设置七天期限。每一天按 24 小时计算。重启时收紧策略会从原密码登录时间计算，放宽策略只影响新会话。切换账号、访问消息和更新 15 分钟的 HTTP 令牌都不会延长期限。
+
+管理员可按设备 ID 或准确的用户名结束会话。使用 systemd 时在配置了 `CHAT_DATABASE_URL` 的环境中直接运行 `chatd kick`。用户可用 `chat devices` 查询设备 ID。
+
+```sh
+docker compose exec chatd chatd kick maya --device DEVICE_ID
+docker compose exec chatd chatd kick maya
+```
+
+服务端在每次授权时检查 PostgreSQL 中的设备会话。踢出通过 PostgreSQL 通知唤醒已连接客户端，断线期间的设备会在下次联机时检查。用户下次必须用密码登录，设备仍在设备列表中。踢出无法删除本机已经保存的数据。设备丢失时还需使用 `chat revoke`。
 
 ## 反向代理
 
@@ -173,9 +188,11 @@ pg_restore --list < "$HOME/chat.dump"
 
 数据库转储应保存在工作目录之外。在隔离的空数据库中测试恢复，使用相同角色名称。较早的数据库快照可能与客户端已验证的后续签名历史冲突。不要回滚活跃客户端配置来重用旧棘轮。升级前阅读[更新日志](../../CHANGELOG.zh-CN.md)。1.0 前接口和存储格式可能不兼容。保留原件，使用新目录测试后再迁移数据。
 
-### 从 0.2 或 0.3 升级
+### 从 0.2 至 0.5 升级
 
-新消息类型无需修改数据库结构。升级客户端后才能识别回复和撤回。旧客户端可继续收发普通消息，也可能继续显示已撤回的内容。首次解锁会在本机建立消息索引，旧版无法重新打开升级后的账号目录。换机前请阅读[客户端指南](client.md)。
+请先备份数据库，再同时升级中继与全部客户端。启动时中继会自动迁移数据库，加入设备会话表和账号授权版本。旧的纯设备签名登录已停用。各台设备第一次需要输入密码，客户端会保留原设备身份和历史，把本机密码槽改为仅包装设备存储密钥。旧版无法重新打开已升级的档案。
+
+数据库备份也包含免密会话的主密钥密文。还原旧备份可能恢复当时有效、后来已被踢出的会话。对不应继续有效的账号，在恢复公开访问前运行 `chatd kick USER`。参见[客户端指南](client.md#免密登录)。
 
 ### 从 0.1.0 升级
 

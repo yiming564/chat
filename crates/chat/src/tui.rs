@@ -1,4 +1,5 @@
 mod auth;
+mod avatar;
 mod commands;
 mod controls;
 use chat_terminal::document;
@@ -455,7 +456,7 @@ async fn interact(
                     _=>false
                 };
                 if exit {
-                    if exiting || !ui.outbox.unsent() {break;}
+                    if matches!(ui.exit, Exit::Lock) || exiting || !ui.outbox.unsent() {break;}
                     exiting = true;
                     ui.notice = Some(tr("Waiting for sends. Quit again to discard unsent drafts.", "正在发送，再次退出会丢弃未发送草稿。").into());
                 } else {
@@ -487,6 +488,11 @@ async fn interact(
         }
     }
     worker.abort();
+    if matches!(ui.exit, Exit::Lock) {
+        // Hide the conversation even while a cancelled writer finishes a
+        // synchronous profile save. Never wait for the network to lock.
+        let _ = terminal.clear();
+    }
     let _ = worker.await;
     *updates = ui.updates;
     Ok(ui.exit)
@@ -569,6 +575,7 @@ mod tests {
         View {
             people: vec![],
             name: "@Pat".to_owned(),
+            avatar: avatar::Avatar::initial("Pat", "Pat"),
             focus: Focus {
                 room: Some(first),
                 skip: 0,
@@ -579,6 +586,7 @@ mod tests {
                 Card {
                     id: first,
                     title: "Evening shift".to_owned(),
+                    avatar: avatar::Avatar::initial("Evening shift", ""),
                     state: "active",
                     direct: false,
                     unread: 0,
@@ -588,6 +596,7 @@ mod tests {
                 Card {
                     id: second,
                     title: "杨 @Yang".to_owned(),
+                    avatar: avatar::Avatar::initial("杨", "Yang"),
                     state: "request",
                     direct: true,
                     unread: 0,

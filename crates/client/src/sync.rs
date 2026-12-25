@@ -36,12 +36,16 @@ impl Client {
 
     fn visible_contacts(&self) -> BTreeSet<Id> {
         let mut visible = BTreeSet::from([self.user()]);
-        for view in self
-            .rooms()
-            .values()
-            .filter(|view| view.room.kind == RoomType::Direct && !view.room.closed)
-        {
-            visible.extend(view.room.recipients().keys().copied());
+        for view in self.rooms().values().filter(|view| !view.room.closed) {
+            let room = &view.room;
+            if room.kind == RoomType::Direct {
+                visible.extend(room.recipients().keys().copied());
+            } else if room.members.contains_key(&self.user())
+                && let Some(rows) = self.state.index.get(&room.id)
+            {
+                // Refresh the latest speakers without polling 2,000 profiles per room.
+                visible.extend(rows.iter().rev().take(12).map(|(_, user)| *user));
+            }
         }
         visible
     }
@@ -246,7 +250,7 @@ impl Client {
         Ok(changed)
     }
 
-    /// Profile serials are just hints. Changed names are accepted only with
+    /// Profile serials are just hints. Changed names and avatars require
     /// a valid signature linked to the locally pinned device directory.
     async fn refresh_profiles(
         &mut self,

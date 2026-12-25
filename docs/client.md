@@ -14,7 +14,7 @@ chat
 1. On first launch, select **Register** or press **F2**. Check the server address. Enter an email and, on invite-only services, the short invitation supplied by the administrator. Open services accept an empty invitation.
 2. Enter the six-digit email code within ten minutes. It expires after five wrong attempts. Start over to request a new code.
 3. Choose a username and public display name, optionally label the device and confirm a strong, unique password. A verified email ticket lasts 15 minutes. If the name is taken, try another in the same form.
-4. On subsequent visits, choose the account and enter the password. On another machine, choose **Sign in** with the original server and exact username. This adds a fresh device and restores encrypted history. The original devices stay signed in.
+4. On subsequent visits, choose an account. A single matching account opens automatically while its online session is valid. On another machine, choose **Sign in** with the original server and exact username. This adds a fresh device and restores encrypted history. The original devices stay signed in.
 
 Use **Tab**, **Shift+Tab**, **↑**, **↓** or the mouse to move between fields. **Enter** advances or submits the last field. **Esc** goes back. **F3** opens the saved account list when available. The service retains your email for registration. Only the username works for login. No email or administrator reset can unlock the master key.
 
@@ -36,9 +36,21 @@ The client takes the first non-empty value from `CHAT_LANG`, `LC_ALL`, `LC_MESSA
 
 Usernames are permanent, case-sensitive and 1–64 ASCII characters long. Start with a letter or digit and use only letters, digits, `.`, `_` and `-`. CLI usernames omit the `@` prefix. Public display names may repeat. They can contain Unicode and must fit in 256 UTF-8 bytes without control characters.
 
-**Lock** with F2 to keep the encrypted profile. **Log out** with `/logout` or `chat --account maya logout`, or choose **Log out** next to an account in the selector. Delete and right-click also open the confirmation. This removes that local profile, including unsent envelopes, history, device keys and local trust records. Quit an open session before removing it elsewhere. Shared settings, separately saved files and server history remain. Use `chat revoke` from a device you keep to remove a device from the account.
+Set a public avatar with `/avatar PATH` or `chat avatar PATH`. The TUI asks before publishing. The client checks the image contents, applies its orientation and center-crops a 32×32 square. Only the signed RGBA pixels travel with your public display name. Anyone who can look up your account can see them. Use `/avatar --clear` or `chat avatar --clear` to go back to initials. Each tile occupies two columns and one row. A missing picture or disabled graphics uses the uppercase display initial, falling back to the username.
 
-**Upgrading from 0.2 or 0.3** builds the message index on first unlock. Allow time for a large history. Earlier binaries cannot reopen the updated local profile. No server migration is needed for this change.
+### Remembered sign-in
+
+**Switch** with F2, `/accounts` or the account name. Switching and quitting keep the local resume key. Restarting requires an online check. By default there is no fixed deadline. If your administrator sets one, switching accounts and activity do not extend it. After expiry or sign-out, enter the password again.
+
+**Lock** with `/lock`, `chat --account maya lock` or **L** on the selected account. Locking removes the local resume key, even offline. It keeps encrypted history and queued ciphertext. Unsent drafts that only exist in memory are lost. Lock before leaving a shared terminal unattended. A copy of your local profile with its resume key can be used while the server grant is active.
+
+**Sign out another device** with `/devices` then `/kick DEVICE_ID`, or `chat devices` then `chat kick DEVICE_ID`. A kick ends the online grant and requires another password sign-in. For a lost device, use `chat revoke DEVICE_ID` to remove it from future key distributions. Neither operation can erase material already copied to another machine.
+
+**Read offline** with `chat history ROOM_ID --offline` and the password for the local profile. The saved key alone cannot unlock offline history. Supplying a password file explicitly also works. An offline read does not create or renew an online session.
+
+**Log out** with `/logout` or `chat --account maya logout`, or choose **Log out** next to an account in the selector. Delete and right-click also open the confirmation. This removes that local profile, including unsent envelopes, history, device keys and local trust records. Quit an open session before removing it elsewhere. Shared settings, separately saved files and server history remain. Use `chat revoke` from a device you keep to remove a device from the account.
+
+**Upgrading from 0.2–0.5** requires a matching server upgrade and the password on each device. The first successful password unlock replaces the old local master-key ciphertext with an encrypted device storage key. The profile still contains its original identity, history and trust records. The old client cannot reopen it. Allow time for indexing on older profiles. Backups made before migration retain the old slot.
 
 ## Work in the TUI
 
@@ -57,7 +69,8 @@ Run `chat` or `chat tui`. A persistent WebSocket carries update hints. The clien
 | Left / Right, Home / End or click | Position the cursor in the draft |
 | Ctrl+U | Clear the draft |
 | F1 or `/help` | Show commands |
-| F2, `/accounts` or the account name | Lock this account, discard unsent drafts and return to the selector |
+| F2, `/accounts` or the account name | Switch accounts and keep the online session |
+| `/lock` | Delete this local resume key and return to the selector |
 | Click or Ctrl+↑ / Ctrl+↓ | Select a message. The status line shows its delivery position, seconds and time zone. |
 | Hold and drag or Shift+↑ / Shift+↓ | Select text across rows or extend by whole messages on the current page |
 | Ctrl+C, `/copy [N]` or **Copy** | Copy selected text or a numbered message. Ctrl+Y pastes the session copy. |
@@ -172,7 +185,7 @@ Use `chat devices` to inspect active IDs and labels. From a device you keep, run
 
 **Lost every device?** In a new directory, run `chat recover maya --device-name Replacement`. This operation replaces every active device with the new one and restores the history available on the server. It requires the current account password and the server's encrypted vault. It also works if the original devices never downloaded the messages.
 
-**Changing a known password** uses `chat password`. The old password opens the only unlock slot. The client wraps the same random master key under the new password with a new salt. Reopen other profiles online with the new password to update their local slots. Existing sessions may remain valid until expiry. Earlier copies of the encrypted profile still accept their original passwords. Changing the password does not revoke devices.
+**Changing a known password** uses `chat password`. The old password opens the only unlock slot. The client wraps the same random master key under the new password with a new salt. The relay ends existing sessions. Sign in online with the new password on each other device to update its local slot. Earlier copies of the encrypted profile still accept their original passwords. Changing the password does not revoke devices.
 
 **Forgetting the only password** leaves no usable recovery method. There is no administrator reset, recovery code or separate device password. A compromised password can expose all backed-up history.
 

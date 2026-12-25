@@ -69,6 +69,7 @@ impl Setup<'_> {
                 actor,
                 display: display.into(),
                 serial: 1,
+                avatar: None,
             },
             &state.keys.key,
         )?;
@@ -222,17 +223,33 @@ impl Client {
     pub async fn set_display(&mut self, display: String) -> Result<()> {
         label(&display)?;
         self.sync().await?;
+        self.update_profile(display, self.me()?.profile.body.avatar.clone())
+            .await
+    }
+
+    pub async fn set_avatar(&mut self, path: Option<std::path::PathBuf>) -> Result<()> {
+        let pixels = if let Some(path) = path {
+            Some(tokio::task::spawn_blocking(move || attachments::avatar(&path)).await??)
+        } else {
+            None
+        };
+        self.sync().await?;
+        self.update_profile(self.me()?.display().to_owned(), pixels)
+            .await
+    }
+
+    async fn update_profile(&mut self, display: String, avatar: Option<Bytes>) -> Result<()> {
+        let current = &self.me()?.profile.body;
+        if current.display == display && current.avatar == avatar {
+            return Ok(());
+        }
         let profile = Profile {
             actor: self.actor()?,
             display,
-            serial: self
-                .me()?
-                .profile
-                .body
-                .serial
-                .checked_add(1)
-                .context("profile overflow")?,
+            avatar,
+            serial: current.serial.checked_add(1).context("profile overflow")?,
         };
+        profile.validate()?;
         let signed = Signed::new("display-name", profile, &self.state.keys.key)?;
         self.api
             .submit(Call::Profile(Box::new(signed.clone())))

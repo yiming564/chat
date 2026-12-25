@@ -523,6 +523,9 @@ pub struct Actor {
     pub head: Hash,
 }
 
+/// A profile carries decoded public pixels, never an untrusted image container.
+pub const AVATAR_SIDE: u32 = 32;
+
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Profile {
     #[n(0)]
@@ -531,12 +534,27 @@ pub struct Profile {
     pub display: String,
     #[n(2)]
     pub serial: u64,
+    #[n(3)]
+    pub avatar: Option<crate::Bytes>,
+}
+
+impl Profile {
+    pub fn validate(&self) -> Result<()> {
+        label(&self.display)?;
+        ensure!(
+            self.avatar
+                .as_ref()
+                .is_none_or(|a| a.len() == (AVATAR_SIDE * AVATAR_SIDE * 4) as usize),
+            "invalid avatar dimensions"
+        );
+        Ok(())
+    }
 }
 
 impl Signed<Profile> {
     pub fn check(&self, directory: &Directory) -> Result<()> {
         let actor = &self.body.actor;
-        label(&self.body.display)?;
+        self.body.validate()?;
         ensure!(directory.identity.id == actor.user, "wrong profile owner");
         self.verify(
             "display-name",

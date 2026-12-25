@@ -100,9 +100,9 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         .unwrap_or_default();
     let name = truncate(
         &ui.view.name,
-        (area.width as usize).saturating_sub(tail.width() + brand.width() + update.width() + 4),
+        (area.width as usize).saturating_sub(tail.width() + brand.width() + update.width() + 7),
     );
-    let account = format!(" {name} ▾ ");
+    let account = format!("    {name} ▾ ");
     let fill = (area.width as usize)
         .saturating_sub(tail.width() + brand.width() + account.width() + update.width());
     let rect = Rect::new(
@@ -141,6 +141,9 @@ fn header(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         tail.fg(color),
     ]);
     f.render_widget(Paragraph::new(title).bg(colors().surface), area);
+    ui.view
+        .avatar
+        .draw(f, &mut ui.graphics, rect.x + 1, rect.y, true);
 }
 
 fn state_label(value: &str) -> &str {
@@ -241,8 +244,9 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
         } else {
             String::new()
         };
-        let size = usize::from(rect.width).saturating_sub(marker.width() + count.width());
+        let size = usize::from(rect.width).saturating_sub(marker.width() + count.width() + 3);
         let mut line = Line::from(marker.fg(fg));
+        line.push_span("   ");
         line.extend(room_title(card, size, fg));
         if !count.is_empty() {
             line.push_span(
@@ -260,6 +264,13 @@ fn sidebar(f: &mut Frame<'_>, area: Rect, ui: &mut Ui) {
             }),
         ]);
         f.render_widget(Paragraph::new(vec![line, summary]).bg(bg), rect);
+        card.avatar.draw(
+            f,
+            &mut ui.graphics,
+            rect.x + 2,
+            rect.y,
+            ui.panel.is_none() && ui.menu.is_none(),
+        );
     }
 }
 
@@ -576,7 +587,6 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
                 f.render_widget(Block::new().bg(colors().hover), hit);
             }
         }
-        let author = || Line::from(identity(&m.heading, &m.handle, usize::from(hit.width), fg));
         if at_top && matches!(kind, Segment::Text | Segment::Preview | Segment::Quote) {
             // A scrolled group can begin above the viewport. Keep the sender on
             // the top border so every visible row still has its own content.
@@ -596,7 +606,15 @@ fn timeline(f: &mut Frame<'_>, area: Rect, ui: &mut Ui, overlays: bool) {
                 let day = format!("── {} ──", m.when.day);
                 f.render_widget(Paragraph::new(day).fg(colors().muted).centered(), hit);
             }
-            Segment::Sender => f.render_widget(author(), hit),
+            Segment::Sender => {
+                m.avatar.draw(f, &mut ui.graphics, hit.x, hit.y, !overlays);
+                hit.x += 3;
+                hit.width = hit.width.saturating_sub(3);
+                f.render_widget(
+                    Line::from(identity(&m.heading, &m.handle, usize::from(hit.width), fg)),
+                    hit,
+                );
+            }
             Segment::Quote => {
                 let excerpt = truncate(
                     m.quote.as_deref().unwrap_or_default(),

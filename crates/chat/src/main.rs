@@ -121,6 +121,13 @@ enum Command {
     },
     #[command(about = tr("Change the public display name.", "更改公开的显示名称。"))]
     Profile { display_name: String },
+    #[command(about = tr("Set a public square avatar from a local image, or remove it.", "使用本地图片设置公开方形头像，或移除头像。"))]
+    Avatar {
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        path: Option<PathBuf>,
+        #[arg(long, help = tr("Restore your display initial.", "恢复显示首字母。"))]
+        clear: bool,
+    },
     #[command(about = tr("Show the active identity and fingerprint.", "显示当前身份和指纹。"))]
     Whoami,
     #[command(about = tr("Look up an exact username and pin its fingerprint.", "精确查找用户名并固定指纹。"))]
@@ -531,6 +538,10 @@ async fn run(mut c: Client, command: Command) -> Result<()> {
             );
         }
         Command::Profile { display_name } => c.set_display(display_name).await?,
+        Command::Avatar { path, .. } => {
+            c.set_avatar(path).await?;
+            println!("{}", tr("Public avatar updated", "公开头像已更新"));
+        }
         Command::Lookup { username } => {
             let id = c.lookup(&username).await?;
             let contact = c.contact(id)?;

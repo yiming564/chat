@@ -132,6 +132,12 @@ commands![
         "更改公开显示名称"
     ),
     (
+        "/avatar",
+        "PATH | --clear",
+        "Set or remove your public avatar",
+        "设置或移除公开头像"
+    ),
+    (
         "/lookup",
         "@USER",
         "Inspect an account fingerprint",

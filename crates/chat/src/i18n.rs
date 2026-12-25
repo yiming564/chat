@@ -119,6 +119,10 @@ fn translate_error(s: &str) -> String {
         }
         "unknown device" => "找不到该设备",
         "invalid attachment cache" => "附件缓存目录无效",
+        "invalid avatar dimensions" => "头像尺寸无效",
+        "cannot open avatar" => "无法打开头像图片",
+        "cannot decode avatar" => "无法解码头像，请选择有效图片",
+        "image exceeds preview limits" => "图片超过预览限制",
         "use lock on the current device" => "请使用锁定功能锁定本机",
         "set --dir for the device" => "请使用 --dir 指定本地存储目录",
         "input closed" => "输入已关闭",

@@ -1,5 +1,6 @@
 //! Concurrent reads and transfers, with one writer for the durable device state.
 use super::{
+    avatar::{Avatar, Pictures},
     files::Upload,
     people::{self, Mention, Person},
 };
@@ -28,6 +29,7 @@ pub struct Focus {
 pub struct Card {
     pub id: Id,
     pub title: String,
+    pub avatar: Avatar,
     pub state: &'static str,
     pub direct: bool,
     pub unread: usize,
@@ -76,6 +78,7 @@ pub struct Message {
     pub position: u64,
     pub sender: Id,
     pub heading: String,
+    pub avatar: Avatar,
     pub handle: String,
     pub recalled: bool,
     pub quote: Option<String>,
@@ -97,6 +100,7 @@ impl Message {
             position,
             sender: Id::new(),
             heading: "Pat".into(),
+            avatar: Avatar::initial("Pat", ""),
             handle: "@Pat".into(),
             recalled: false,
             quote: None,
@@ -125,7 +129,12 @@ impl Message {
         format!("{name} · {kind} · {display} · #{position}")
     }
 
-    fn capture(client: &Client, row: chat_client::Line, people: &[Person]) -> Result<Self> {
+    fn capture(
+        client: &Client,
+        row: chat_client::Line,
+        people: &[Person],
+        pictures: &mut Pictures,
+    ) -> Result<Self> {
         let recalled = client.recalled(row.position);
         let quote = if row.reply_to.is_none() {
             None
@@ -177,6 +186,7 @@ impl Message {
             position: row.position,
             sender: row.user,
             heading: client.contact(row.user)?.display().to_owned(),
+            avatar: pictures.get(client.contact(row.user)?),
             when: Timestamp::local(row.sent),
             text,
             original,
@@ -228,7 +238,10 @@ impl Excerpt {
 
 // Only decrypt a room's last row again when the preview has changed.
 #[derive(Default)]
-pub struct Summaries(BTreeMap<Id, (u64, bool, Excerpt)>);
+pub struct Summaries {
+    excerpts: BTreeMap<Id, (u64, bool, Excerpt)>,
+    pictures: Pictures,
+}
 
 impl Summaries {
     fn get(
@@ -252,7 +265,7 @@ impl Summaries {
         };
         let recalled = c.recalled(pos);
         let current = c.room(room)?;
-        if let Some((n, hidden, text)) = self.0.get(&room)
+        if let Some((n, hidden, text)) = self.excerpts.get(&room)
             && *n == pos
             && *hidden == recalled
         {
@@ -260,7 +273,7 @@ impl Summaries {
         }
         let text = Excerpt::capture(c, &c.message(room, pos)?)?;
         let display = text.display(current, people);
-        self.0.insert(room, (pos, recalled, text));
+        self.excerpts.insert(room, (pos, recalled, text));
         Ok(display)
     }
 }
@@ -268,6 +281,7 @@ impl Summaries {
 pub struct View {
     pub people: Vec<Person>,
     pub name: String,
+    pub avatar: Avatar,
     pub cards: Vec<Card>,
     pub focus: Focus,
     pub room_head: Option<Hash>,
@@ -296,7 +310,7 @@ impl View {
                 total = c.history_len(id);
                 focus.skip = focus.skip.min(total.saturating_sub(1));
                 for row in c.history(id, focus.skip, PAGE)? {
-                    messages.push(Message::capture(c, row, &people)?);
+                    messages.push(Message::capture(c, row, &people, &mut cache.pictures)?);
                 }
             }
         }
@@ -304,24 +318,29 @@ impl View {
         for (&id, conversation) in c.rooms() {
             let r = &conversation.room;
             let direct = r.kind == RoomType::Direct;
-            let detail = if direct {
+            let peer = if direct {
                 r.recipients()
                     .keys()
-                    .copied()
-                    .find(|id| *id != c.user())
-                    .and_then(|other| c.contacts().get(&other))
-                    .map(|person| {
-                        format!(
-                            "@{} · {}",
-                            person.name(),
-                            if person.verified {
-                                tr("verified", "已核验")
-                            } else {
-                                tr("unverified", "未核验")
-                            }
-                        )
-                    })
-                    .unwrap_or_else(|| tr("private", "私聊").into())
+                    .find(|&&id| id != c.user())
+                    .and_then(|other| c.contacts().get(other))
+            } else {
+                None
+            };
+            let avatar =
+                peer.map_or_else(|| Avatar::initial(&r.title, ""), |p| cache.pictures.get(p));
+            let detail = if direct {
+                peer.map(|person| {
+                    format!(
+                        "@{} · {}",
+                        person.name(),
+                        if person.verified {
+                            tr("verified", "已核验")
+                        } else {
+                            tr("unverified", "未核验")
+                        }
+                    )
+                })
+                .unwrap_or_else(|| tr("private", "私聊").into())
             } else {
                 trf!(
                     "{} members · owner {}",
@@ -335,6 +354,7 @@ impl View {
                 summary: cache.get(c, id, state, direct, &people)?,
                 id,
                 title: c.title(r),
+                avatar,
                 state,
                 direct,
                 unread: c.unread(id),
@@ -344,6 +364,7 @@ impl View {
         Ok(Self {
             people,
             name: format!("@{}", c.username()),
+            avatar: cache.pictures.get(c.me()?),
             cards,
             focus,
             room_head,
@@ -533,6 +554,15 @@ pub(super) async fn submit(c: &mut Client, focus: &mut Focus, text: &str) -> Res
         "/profile" => {
             c.set_display(arg.into()).await?;
             result.notice = Some(tr("Display name updated", "显示名称已更新").into());
+        }
+        "/avatar" => {
+            let path = if arg == "--clear" {
+                None
+            } else {
+                Some(super::files::destination(arg)?)
+            };
+            c.set_avatar(path).await?;
+            result.notice = Some(tr("Public avatar updated", "公开头像已更新").into());
         }
         "/dm" => {
             *focus = Focus {

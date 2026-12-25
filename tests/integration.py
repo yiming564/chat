@@ -180,6 +180,7 @@ def main():
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--onboarding", action="store_true", help="Only test terminal registration, locales and login")
     parser.add_argument("--sessions", action="store_true", help="Check remembered sign-in, policy and live sign-out")
+    parser.add_argument("--avatars", action="store_true", help="Check public profile updates and avatar rendering")
     parser.add_argument("--terminal-only", action="store_true", help="Run only interactive room checks")
     parser.add_argument("--interactions", action="store_true", help="Only test terminal messages, gestures and previews")
     parser.add_argument("--server-only", action="store_true")
@@ -252,7 +253,10 @@ def main():
             if args.actions:
                 message_actions(work, env, args.bin_dir / "chat", url)
                 return
-            from terminal import onboarding, interactions
+            from terminal import onboarding, interactions, avatars
+            if args.avatars:
+                avatars(work, env, args.bin_dir / "chat", url)
+                return
             if args.onboarding or args.interactions:
                 scenario = onboarding if args.onboarding else interactions
                 scenario(work, env, args.bin_dir / "chat", url)
@@ -273,6 +277,7 @@ def main():
                 exercise(work, env, args.bin_dir / "chat", url, restart, args.terminal_only)
                 onboarding(work, env, args.bin_dir / "chat", url)
                 interactions(work, env, args.bin_dir / "chat", url)
+                avatars(work, env, args.bin_dir / "chat", url)
                 if not args.terminal_only:
                     message_actions(work, env, args.bin_dir / "chat", url)
                     attachment_checks(work, env, args.bin_dir / "chat", url)
