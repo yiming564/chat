@@ -3,7 +3,7 @@
 use super::session::{Focus, Job, Task};
 use crate::{clean, i18n::tr};
 use anyhow::{Result, ensure};
-use chat_protocol::Id;
+use chat_protocol::{Hash, Id};
 use std::{collections::VecDeque, sync::Arc};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -18,6 +18,7 @@ pub enum Status {
 pub struct Echo {
     id: Id,
     pub room: Id,
+    head: Hash,
     text: Arc<str>,
     pub excerpt: String,
     pub reply: Option<u64>,
@@ -28,7 +29,7 @@ pub struct Echo {
 pub struct Queue(VecDeque<Echo>);
 
 impl Queue {
-    pub fn push(&mut self, room: Id, input: &str, reply: Option<u64>) -> Result<()> {
+    pub fn push(&mut self, room: Id, head: Hash, input: &str, reply: Option<u64>) -> Result<()> {
         ensure!(
             self.0.len() < 64
                 && input.len() + self.0.iter().map(|e| e.text.len()).sum::<usize>()
@@ -43,6 +44,7 @@ impl Queue {
         self.0.push_back(Echo {
             id: Id::new(),
             room,
+            head,
             text: Arc::from(input),
             excerpt,
             reply,
@@ -66,7 +68,7 @@ impl Queue {
                 room: Some(echo.room),
                 skip: 0,
             },
-            task: Task::Text(echo.id, echo.text.clone()),
+            task: Task::Text(echo.id, echo.head, echo.text.clone()),
             reply_to: echo.reply,
         })
     }

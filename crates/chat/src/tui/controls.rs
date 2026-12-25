@@ -3,7 +3,7 @@ use super::{
     Editor, Focus, KeyCode, KeyEvent, KeyEventKind, Mod, Panel, Task, Ui, commands, files::Upload,
 };
 use crate::i18n::{error, tr, trf};
-use chat_protocol::Id;
+use chat_protocol::{Hash, Id};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
@@ -12,7 +12,7 @@ pub enum Confirm {
     Room,
     Recall(u64),
     Logout,
-    Upload(Upload),
+    Upload(Upload, Hash),
 }
 
 #[derive(Clone, Copy)]
@@ -270,10 +270,11 @@ impl Ui {
         if !self.ready() {
             return;
         }
-        let Some(card) = self
+        let Some((card, head)) = self
             .view
             .selected()
             .filter(|card| matches!(card.state, "active" | "pending"))
+            .zip(self.view.room_head)
         else {
             self.error = Some(tr("Choose an active room first", "请先选择可发送消息的房间").into());
             return;
@@ -292,7 +293,7 @@ impl Ui {
             title: tr("Send attachment?", "确认发送附件？").into(),
             lines,
         });
-        self.confirm = Some(Confirm::Upload(upload));
+        self.confirm = Some(Confirm::Upload(upload, head));
         if from_editor {
             self.editor = Editor::default();
         }
@@ -481,7 +482,7 @@ impl Ui {
             return false;
         }
         if !self.editor.text.starts_with('/') || self.editor.text.starts_with("//") {
-            let Some(room) = self.view.focus.room else {
+            let Some((room, head)) = self.view.focus.room.zip(self.view.room_head) else {
                 self.error = Some(
                     tr(
                         "Open a room first with /dm @USER or /group NAME",
@@ -491,7 +492,10 @@ impl Ui {
                 );
                 return false;
             };
-            if let Err(e) = self.outbox.push(room, &self.editor.text, self.reply_to) {
+            if let Err(e) = self
+                .outbox
+                .push(room, head, &self.editor.text, self.reply_to)
+            {
                 self.error = Some(error(&e));
                 return false;
             }
@@ -538,8 +542,8 @@ impl Ui {
                 self.updates.install();
                 false
             }
-            Confirm::Upload(upload) => {
-                self.schedule(self.view.focus, Task::Upload(upload));
+            Confirm::Upload(upload, head) => {
+                self.schedule(self.view.focus, Task::Upload(upload, head));
                 false
             }
             Confirm::Logout => {

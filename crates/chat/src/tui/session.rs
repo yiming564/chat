@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use chat_client::{Client, Original};
 use chat_protocol::{
-    Id,
+    Hash, Id,
     room::{Action, RoomType},
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -270,6 +270,7 @@ pub struct View {
     pub name: String,
     pub cards: Vec<Card>,
     pub focus: Focus,
+    pub room_head: Option<Hash>,
     pub messages: Vec<Message>,
     pub total: usize,
     pub pending: bool,
@@ -286,9 +287,11 @@ impl View {
         }
         let people = people::known(c, focus.room);
         let mut total = 0;
+        let mut room_head = None;
         let mut messages = Vec::new();
         if let Some(id) = focus.room {
             let room = c.room(id)?;
+            room_head = Some(room.head);
             if !(room.kind == RoomType::Direct && room.invitations.contains_key(&c.user())) {
                 total = c.history_len(id);
                 focus.skip = focus.skip.min(total.saturating_sub(1));
@@ -343,6 +346,7 @@ impl View {
             name: format!("@{}", c.username()),
             cards,
             focus,
+            room_head,
             messages,
             total,
             pending: c.pending().is_some(),
@@ -354,10 +358,10 @@ pub enum Task {
     Read,
     Sync(bool),
     Input(String),
-    Text(Id, Arc<str>),
+    Text(Id, Hash, Arc<str>),
     Receipt(Vec<Id>),
     Save(String),
-    Upload(Upload),
+    Upload(Upload, Hash),
     Recall(u64),
 }
 

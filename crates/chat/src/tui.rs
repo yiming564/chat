@@ -94,6 +94,7 @@ struct Ui {
     focused: bool,
     visible: Vec<Id>,
     receipt: Option<(time::Instant, Id, Vec<Id>)>,
+    retry_receipt_at: Option<time::Instant>,
     reading: bool,
     command_busy: bool,
     next: Option<Job>,
@@ -134,6 +135,7 @@ impl Ui {
             focused: true,
             visible: Vec::new(),
             receipt: None,
+            retry_receipt_at: None,
             reading: false,
             command_busy: false,
             next: None,
@@ -161,7 +163,7 @@ impl Ui {
 
     fn schedule(&mut self, focus: Focus, task: Task) {
         if let Some(Job {
-            task: Task::Input(_) | Task::Upload(_) | Task::Recall(_) | Task::Save(_),
+            task: Task::Input(_) | Task::Upload(..) | Task::Recall(_) | Task::Save(_),
             ..
         }) = self.next
         {
@@ -169,7 +171,7 @@ impl Ui {
             return;
         }
         let reply_to = match &task {
-            Task::Upload(_) => self.reply_to.take(),
+            Task::Upload(..) => self.reply_to.take(),
             _ => None,
         };
         self.next = Some(Job {
@@ -298,6 +300,10 @@ impl Ui {
             }
             Completed::Receipt => {
                 self.reading = false;
+                self.retry_receipt_at = reply
+                    .result
+                    .is_err()
+                    .then(|| time::Instant::now() + Duration::from_secs(20));
                 if reply.result.is_ok() && !matches!(self.socket, Connection::Online) {
                     self.sync = true;
                 }
@@ -344,7 +350,7 @@ impl Ui {
         if !self.command_busy
             && let Some(job) = self.next.take()
         {
-            if matches!(job.task, Task::Upload(_) | Task::Save(_)) {
+            if matches!(job.task, Task::Upload(..) | Task::Save(_)) {
                 self.transferring = true;
             } else {
                 self.command_busy = true;
@@ -395,7 +401,10 @@ impl Ui {
             }
             return Some(*deadline);
         }
-        let deadline = time::Instant::now() + Duration::from_millis(500);
+        let mut deadline = time::Instant::now() + Duration::from_millis(500);
+        if let Some(retry) = self.retry_receipt_at {
+            deadline = deadline.max(retry);
+        }
         self.receipt = Some((deadline, room, self.visible.clone()));
         Some(deadline)
     }
@@ -562,6 +571,7 @@ mod tests {
                 skip: 0,
             },
             pending: false,
+            room_head: Some([0; 64].into()),
             cards: vec![
                 Card {
                     id: first,
@@ -692,10 +702,11 @@ mod tests {
         ui.editor.insert("//literal");
         ui.submit(false);
         let first = ui.take_job().unwrap();
-        let Task::Text(token, _) = first.task else {
+        let Task::Text(token, head, _) = first.task else {
             panic!()
         };
         assert_eq!(first.reply_to, Some(1));
+        assert_eq!(Some(head), ui.view.room_head);
         assert_eq!(first.focus.room, Some(id));
         ui.editor.insert("second");
         ui.submit(false);
@@ -704,8 +715,13 @@ mod tests {
         assert!(before.contains("/literal") && before.contains("Queued"));
         ui.view.focus.room = Some(other);
         assert!(!frame(&mut ui, 96, 18).contains("/literal"));
-        ui.outbox.finish(token, true, None);
+        ui.outbox.finish(token, false, Some(token));
+        ui.outbox.reconcile(&[], Some(token), true);
+        assert!(ui.take_job().is_none());
+        ui.outbox.reconcile(&[], None, true);
+        ui.view.room_head = Some([1; 64].into());
         let next = ui.take_job().unwrap();
+        assert!(matches!(next.task, Task::Text(_, pinned, _) if pinned == head));
         assert_eq!(next.focus.room, Some(id));
         assert!(next.reply_to.is_none());
         ui.view.focus.room = Some(id);

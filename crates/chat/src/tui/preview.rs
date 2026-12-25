@@ -25,6 +25,7 @@ fn example() -> Ui {
             skip: 0,
         },
         pending: false,
+        room_head: Some([0; 64].into()),
         cards: vec![
             Card {
                 id: room,

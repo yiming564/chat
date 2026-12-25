@@ -8,7 +8,7 @@ use super::{
 use crate::i18n::{error, tr, trf};
 use anyhow::{Context, Result, bail, ensure};
 use chat_client::{Checked, Client, Draft, Publication, StagedFile, SyncBatch};
-use chat_protocol::Id;
+use chat_protocol::{Hash, Id};
 use std::collections::VecDeque;
 use tokio::{sync::mpsc, task::JoinSet};
 
@@ -18,10 +18,18 @@ enum TransferStep {
     Saved(String),
 }
 
+struct Batch {
+    files: Upload,
+    room: Id,
+    head: Hash,
+    reply: Option<u64>,
+    index: usize,
+}
+
 #[derive(Default)]
 struct Transfers {
     jobs: JoinSet<Result<TransferStep>>,
-    paths: Option<(Upload, Id, Option<u64>, usize)>,
+    paths: Option<Batch>,
 }
 
 impl Transfers {
@@ -50,10 +58,14 @@ impl Transfers {
     }
 
     fn next_file(&mut self, client: &Client) -> Result<()> {
-        let (files, room, reply, index) = self.paths.as_mut().context("missing upload")?;
-        let path = files.paths[*index].clone();
-        *index += 1;
-        let job = client.prepare_file(*room, path.clone(), files.kind, *reply)?;
+        let batch = self.paths.as_mut().context("missing upload")?;
+        ensure!(
+            client.room(batch.room)?.head == batch.head,
+            "room changed during upload"
+        );
+        let path = batch.files.paths[batch.index].clone();
+        batch.index += 1;
+        let job = client.prepare_file(batch.room, path.clone(), batch.files.kind, batch.reply)?;
         self.jobs.spawn(async move {
             match job.await {
                 Ok(file) => Ok(TransferStep::Prepared(Box::new(file))),
@@ -75,12 +87,12 @@ impl Transfers {
     }
 
     fn sent(&mut self, client: &Client) -> Result<Option<String>> {
-        let count = if let Some((files, _, _, index)) = &self.paths {
-            if *index < files.paths.len() {
+        let count = if let Some(batch) = &self.paths {
+            if batch.index < batch.files.paths.len() {
                 self.next_file(client)?;
                 return Ok(None);
             }
-            *index
+            batch.index
         } else {
             1
         };
@@ -222,13 +234,19 @@ pub async fn work(
                             }
                         }
                     }
-                    Task::Upload(upload) => {
+                    Task::Upload(upload, head) => {
                         let start = room().and_then(|id| {
                             ensure!(
                                 files.jobs.is_empty(),
                                 tr("Transfer in progress", "正在传输文件")
                             );
-                            files.paths = Some((upload, id, job.reply_to, 0));
+                            files.paths = Some(Batch {
+                                files: upload,
+                                room: id,
+                                head,
+                                reply: job.reply_to,
+                                index: 0,
+                            });
                             files.next_file(&client)
                         });
                         match start {
@@ -242,10 +260,18 @@ pub async fn work(
                         waiting.push_back(job);
                         continue;
                     }
-                    Task::Text(id, input) => {
+                    Task::Text(id, head, input) => {
                         let text = input.strip_prefix('/').unwrap_or(&input);
                         let start = room()
-                            .and_then(|room| Draft::text(room, id, text, job.reply_to))
+                            .and_then(|room| {
+                                // The recipients may have changed while another
+                                // envelope was waiting for its acknowledgement.
+                                ensure!(
+                                    client.room(room)?.head == head,
+                                    "room changed. Sync again"
+                                );
+                                Draft::text(room, id, text, job.reply_to)
+                            })
                             .and_then(|draft| writer.begin(&client, draft, Completed::Text(id)));
                         match start {
                             Ok(()) => {
@@ -344,8 +370,9 @@ pub async fn work(
                 }
                 match kind {
                     Completed::Sync { .. } if result.is_ok() => {
-                        pulls.spawn(client.fetch_sync());
-                        continue;
+                        // Report a successful retry immediately, independently
+                        // of whether the following inbox read succeeds.
+                        (Completed::Sync { more: true }, Ok(Outcome::default()))
                     }
                     Completed::Transfer if result.is_ok() => match files.sent(&client) {
                         Ok(None) => continue,
@@ -414,11 +441,8 @@ pub async fn work(
                 }
             });
         }
-        let pending = if writer.idle() {
-            client.pending()
-        } else {
-            None
-        };
+        // Even while retrying, a local read must not turn '?' into a check.
+        let pending = client.pending();
         if replies
             .send(Reply {
                 view,

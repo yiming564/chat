@@ -96,7 +96,7 @@ Only the owner can invite, remove, rename, transfer or dissolve. The owner must 
 
 ### Delivery and reading
 
-Text appears immediately in the room where you pressed Enter. Keep typing or switch rooms during sync, file transfers and delivery. The local queue holds up to 64 entries or 4 MiB. Queued drafts live in memory until encryption. A second quit can discard unsent drafts. A signed envelope is saved before publication. If the result is uncertain, use `/sync` to retry it without creating a second message.
+Text appears immediately in the room where you pressed Enter. Keep typing or switch rooms during sync, file transfers and delivery. The local queue holds up to 64 entries or 4 MiB. Queued drafts live in memory until encryption. A second quit can discard unsent drafts. If the room changes while text or an attachment is queued, check the new membership before sending it again. A signed envelope is saved before publication. If the result is uncertain, use `/sync` to retry it without creating a second message.
 
 **✓** means the relay accepted a message. **✓✓** means at least one other account in the room reported reading it. Copies on your other devices do not count. The checks indicate client activity, not proof of human attention.
 
