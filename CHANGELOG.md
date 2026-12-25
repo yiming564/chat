@@ -4,11 +4,13 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-25
+
 ### Added
 
 - The TUI immediately displays queued text. A single check means the relay accepted the message. A double check means another account read it, including any one other member in a group.
 - Focused, up-to-date TUI timelines and explicit online CLI history reads send encrypted read receipts by default. Receipts share the room's Sender Keys and stay out of history, previews and unread counts. Older clients may show an unsupported message. Hidden controls use inbox positions, so message numbers can have gaps.
-- Official standalone clients download stable GitHub updates in the background and ask before installation. Review the SHA-256 checked download with `/update` or run `chat update`. Set `CHAT_AUTO_UPDATE=false` to opt out. Self-built clients default to manual checks. This does not update `chatd`.
+- Official standalone clients download stable GitHub updates in the background and ask before installation. Review the SHA-256 checked download with `/update` or run `chat update`. Set `CHAT_AUTO_UPDATE=false` to opt out. Self-built clients default to manual checks. Install 0.5.0 manually once to get this feature. Update `chatd` separately.
 
 ### Changed
 
