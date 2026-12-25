@@ -20,7 +20,7 @@ Use an ADR to explain a choice that affects future work, such as a public interf
 | [0010 — Local selection and encrypted message references](0010-message-actions.md) | 0.4.0 | [0011](0011-async-delivery.md) |
 | [0011 — Asynchronous delivery and read receipts](0011-async-delivery.md) | 0.5.0 | |
 | [0012 — Client updates from GitHub](0012-client-updates.md) | 0.5.0 | |
-| [0013 — Online unlock and local history](0013-online-unlock.md) | Unreleased | |
+| [0013 — Online unlock and local history](0013-online-unlock.md) | 0.6.0 | |
 
 ## Recording a decision
 

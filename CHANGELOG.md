@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-25
+
 ### Added
 
 - Set a public profile picture with `/avatar PATH` or `chat avatar PATH`. Signed 32×32 avatars occupy two terminal columns. Clear with `--clear` to restore the uppercase initial.

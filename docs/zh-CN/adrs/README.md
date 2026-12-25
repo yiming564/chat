@@ -20,7 +20,7 @@
 | [0010 — 本地选区与加密消息引用](0010-message-actions.md) | 0.4.0 | [0011](0011-async-delivery.md) |
 | [0011 — 异步投递与已读回执](0011-async-delivery.md) | 0.5.0 | |
 | [0012 — 从 GitHub 更新客户端](0012-client-updates.md) | 0.5.0 | |
-| [0013 — 在线解锁与本机历史](0013-online-unlock.md) | 尚未发布 | |
+| [0013 — 在线解锁与本机历史](0013-online-unlock.md) | 0.6.0 | |
 
 ## 记录决策
 
