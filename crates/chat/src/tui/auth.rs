@@ -523,6 +523,27 @@ impl Form {
             return;
         }
         let w = (area.width - 2).min(70);
+        if busy && self.resume {
+            // A password is only needed if the online check fails. Keep the
+            // form off screen while the saved session is being checked.
+            let top = (area.height - 10) / 2;
+            wordmark(f, area.width, top);
+            let name = format!("@{}", self.value(User));
+            let lines = [
+                (name.as_str(), colors().foreground),
+                (self.value(Server), colors().muted),
+                (tr("Resuming session…", "正在恢复登录…"), colors().primary),
+            ];
+            for (n, (text, color)) in lines.into_iter().enumerate() {
+                f.render_widget(
+                    Paragraph::new(truncate(text, w as usize))
+                        .fg(color)
+                        .centered(),
+                    Rect::new((area.width - w) / 2, top + 6 + n as u16, w, 1),
+                );
+            }
+            return;
+        }
         let rows = if self.screen == Screen::Accounts {
             (self.profiles.len() + 2).min(17)
         } else {

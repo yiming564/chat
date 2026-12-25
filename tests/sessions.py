@@ -32,7 +32,14 @@ def check_sessions(work, env, server, chat, url, restart):
     before = sql(env, f"SELECT id,signed_in_at,expires_at IS NULL FROM device_sessions WHERE device='{ids[0]}'")
     assert before.endswith("|t")
     assert key(first).stat().st_mode & 0o077 == 0
-    assert len(key(first).read_bytes()) == 32 and key(first).read_bytes() != key(second).read_bytes()
+    saved = key(first).read_bytes()
+    assert len(saved) == 32 and saved != key(second).read_bytes()
+    envelope = bytes.fromhex(sql(env, f"SELECT encode(wrapped,'hex') FROM device_sessions WHERE device='{ids[0]}'"))
+    assert envelope and saved not in envelope
+    for path in key(first).parent.rglob("*"):
+        if path.is_file() and path != key(first):
+            data = path.read_bytes()
+            assert envelope not in data and saved not in data
     remembered(first, "history", room, "--offline", success=False)
     assert "Local history" in first("history", room, "--offline")
     assert sql(env, f"SELECT id,signed_in_at,expires_at IS NULL FROM device_sessions WHERE device='{ids[0]}'") == before
@@ -56,6 +63,7 @@ def check_sessions(work, env, server, chat, url, restart):
     assert not key(first).exists()
     assert remembered(second, "whoami") == two
     assert first("whoami") == one
+    assert saved != key(first).read_bytes()
     run([*server, "kick", "North"], env=env)
     for device in (first, second):
         remembered(device, "whoami", success=False)

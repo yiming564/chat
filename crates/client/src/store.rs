@@ -410,6 +410,40 @@ fn atomic(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_offline_unlock_replaces_legacy_master_wrap() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let id = Id::new();
+        let (identity, root) = Root::generate(id, "Alice")?;
+        let master = Secret::random();
+        let (vault, unlock) = Vault::create(identity, b"password", &master, &root)?;
+        let state = State::new(LocalKeys::fresh(), Prekeys::new());
+        let storage = local_key(&master, id, state.keys.id);
+        let legacy = Header {
+            version: 1,
+            server: "http://127.0.0.1".into(),
+            username: "Alice".into(),
+            device: state.keys.id,
+            slot: unpack(&pack(&vault.body.slot))?,
+        };
+        Store::lock(dir.path(), true)?.save(&legacy, &storage, &state)?;
+
+        let client = crate::Client::open_offline(dir.path(), b"password", None)?;
+        let (header, sealed) = client.store.load()?;
+        assert_eq!(header.version, 2);
+        let recovered = header.open_storage(&unlock)?;
+        assert!(recovered.0 == storage.0);
+        let restored: State = recovered.open(&tagged("local-state", &header), &sealed)?;
+        assert_eq!(restored.keys.id, legacy.device);
+        assert!(client.store.credential()?.is_none());
+        let bytes = fs::read(client.store.path())?;
+        for secret in [&master.0[..], &storage.0[..], &legacy.slot.wrapped.data[..]] {
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret));
+        }
+        Ok(())
+    }
+
     #[test]
     fn exclusive_profile_and_history_integrity() -> Result<()> {
         let dir = tempfile::tempdir()?;
